@@ -1,5 +1,5 @@
 /* =========================================================
-   HAPLEV — ядро v10 (общий рынок через Supabase)
+   HAPLEV — ядро v11 (живые проценты, крупные свечи)
    ========================================================= */
 
 const SUPABASE_URL = 'https://pgprtjkcxqdhxcnnspcy.supabase.co';
@@ -19,25 +19,25 @@ const ASSETS = [
 
 const PERIOD_MS = { hour: 3600e3, day: 86400e3, week: 7*86400e3, month: 30*86400e3, year: 365*86400e3 };
 const CANDLE_MS = {
-  hour:  60e3,
-  day:   15 * 60e3,
-  week:  2 * 3600e3,
-  month: 12 * 3600e3,
-  year:  24 * 3600e3
+  hour:  5 * 60e3,        // 5 минут
+  day:   60 * 60e3,       // 1 час
+  week:  6 * 3600e3,      // 6 часов
+  month: 24 * 3600e3,     // 1 день
+  year:  7 * 24 * 3600e3  // 1 неделя
 };
 const FEED_MAX = 40;
 const REFRESH_MS = 15000;
 const FEE = 0.05;
 
 /* ---------- Локальное состояние ---------- */
-const LOCAL_KEY = 'haplev_local_v10';
+const LOCAL_KEY = 'haplev_local_v11';
 function defaultLocal() {
   return {
     theme: 'dark',
     currency: 'USD',
     rates: { USD: 1, RUB: 92, EUR: 0.92 },
     prices: { hapls: 10, twads: 0.0012, blues: 0.0244 },
-    history: { hapls: [], twads: [], blues: [] },
+    changeHour: { hapls: 0, twads: 0, blues: 0 },
     feed: [],
     adminUnlocked: false,
     adminLog: []
@@ -107,13 +107,34 @@ function totalBalanceUsd(w) {
 
 /* ---------- Рынок: опрос Supabase ---------- */
 async function loadMarket() {
-  const [{ data: prices }, { data: feed }] = await Promise.all([
+  const hourAgo = new Date(Date.now() - PERIOD_MS.hour).toISOString();
+
+  const [{ data: prices }, { data: feed }, { data: hist }] = await Promise.all([
     sb.from('market_prices').select('asset, price, updated_at'),
-    sb.from('market_feed').select('*').order('created_at', { ascending: false }).limit(FEED_MAX)
+    sb.from('market_feed').select('*').order('created_at', { ascending: false }).limit(FEED_MAX),
+    sb.from('market_history')
+      .select('asset, price, created_at')
+      .gte('created_at', hourAgo)
+      .order('created_at', { ascending: true })
   ]);
 
   if (prices && prices.length) {
     prices.forEach(p => { local.prices[p.asset] = Number(p.price); });
+  }
+
+  // Считаем изменение за час по market_history
+  if (hist && hist.length) {
+    const firstByAsset = {};
+    hist.forEach(h => {
+      if (!firstByAsset[h.asset]) firstByAsset[h.asset] = Number(h.price);
+    });
+    ASSETS.forEach(a => {
+      const first = firstByAsset[a.id];
+      const cur = local.prices[a.id];
+      local.changeHour[a.id] = (first && cur) ? ((cur - first) / first) * 100 : 0;
+    });
+  } else {
+    ASSETS.forEach(a => { local.changeHour[a.id] = 0; });
   }
 
   if (feed) {
@@ -152,11 +173,7 @@ function renderCatalog() {
   list.innerHTML = '';
   ASSETS.forEach(a => {
     const price = local.prices[a.id] || a.startPrice;
-    const hist = local.history[a.id] || [];
-    const hourAgo = Date.now() - PERIOD_MS.hour;
-    let ref = hist[0];
-    for (let i = hist.length - 1; i >= 0; i--) { if (hist[i].t <= hourAgo) { ref = hist[i]; break; } }
-    const changePct = ref ? ((price - ref.p) / ref.p) * 100 : 0;
+    const changePct = local.changeHour[a.id] || 0;
     const cls = changePct >= 0 ? 'up' : 'down';
     const sign = changePct >= 0 ? '+' : '';
 
@@ -295,7 +312,7 @@ function drawCandles(candles) {
   }
   ctx.globalAlpha = 1;
 
-  const candleW = Math.max(2, Math.min(10, (innerW / candles.length) * 0.62));
+  const candleW = Math.max(3, Math.min(12, (innerW / candles.length) * 0.62));
 
   candles.forEach((c, i) => {
     const cx = x(i);
@@ -312,7 +329,7 @@ function drawCandles(candles) {
 
     const top = Math.min(yO, yC);
     const bottom = Math.max(yO, yC);
-    const bodyH = Math.max(1, bottom - top);
+    const bodyH = Math.max(2, bottom - top);
     ctx.fillStyle = color;
     ctx.fillRect(cx - candleW / 2, top, candleW, bodyH);
   });
