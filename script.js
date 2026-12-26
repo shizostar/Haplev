@@ -1,23 +1,24 @@
 /* =========================================================
-   HAPLEV — ядро (шаг 2: кошельки, торговля, настройки, профиль)
+   HAPLEV — ядро v3
+   Общий баланс = свободные средства + портфель по рынку
    ========================================================= */
 
-const STORAGE_KEY = 'haplev_state_v2';
+const STORAGE_KEY = 'haplev_state_v3';
 const TG_LINK = 'https://t.me/+2N6gpaAfaPVhYzhi';
 const SUPPORT_TG = '@nucvec';
 const SUPPORT_MAIL = 'nucv3c@gmail.com';
 
 const ASSETS = [
-  { id: 'hapls', name: 'Hapls', ticker: 'HAPL', color: '#4f8cff', startPrice: 10,     drift: 0.0002,  vol: 0.012, target: null },
-  { id: 'twads', name: 'Twads', ticker: 'TWAD', color: '#a855f7', startPrice: 0.0012, drift: 0.0008,  vol: 0.03,  target: null },
-  { id: 'blues', name: 'Blues', ticker: 'BLUS', color: '#22c55e', startPrice: 0.0244, drift: 0.0010,  vol: 0.035, target: 5 }
+  { id: 'hapls', name: 'Hapls', ticker: 'HAPL', color: '#4f8cff', startPrice: 10,     drift: 0.0002, vol: 0.012, target: null },
+  { id: 'twads', name: 'Twads', ticker: 'TWAD', color: '#a855f7', startPrice: 0.0012, drift: 0.0008, vol: 0.03,  target: null },
+  { id: 'blues', name: 'Blues', ticker: 'BLUS', color: '#1fbf6b', startPrice: 0.0244, drift: 0.0010, vol: 0.035, target: 5 }
 ];
 
 const PERIOD_MS = { hour: 3600e3, day: 86400e3, week: 7*86400e3, month: 30*86400e3, year: 365*86400e3 };
 const HISTORY_MAX = 4000;
 const FEED_MAX = 40;
 const TICK_MS = 3000;
-const FEE = 0.05; // 5%
+const FEE = 0.05;
 
 /* ---------- Состояние ---------- */
 function defaultState() {
@@ -27,7 +28,7 @@ function defaultState() {
     rates: { USD: 1, RUB: 92, EUR: 0.92 },
     assets: {},
     feed: [],
-    wallets: {},      // { login: {login, passHash, id, balanceUsd, portfolio:{assetId: amount}, history:[], tgClaimed:false} }
+    wallets: {},
     activeLogin: null
   };
 }
@@ -43,19 +44,14 @@ function saveState() {
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
 }
 
-/* ---------- Хэш пароля (простой, без сервера) ---------- */
 function hashPass(p) {
   let h = 5381;
   for (let i = 0; i < p.length; i++) h = ((h << 5) + h) + p.charCodeAt(i);
   return (h >>> 0).toString(16);
 }
+function getWallet() { return state.activeLogin ? state.wallets[state.activeLogin] : null; }
 
-/* ---------- Активный кошелёк ---------- */
-function getWallet() {
-  return state.activeLogin ? state.wallets[state.activeLogin] : null;
-}
-
-/* ---------- Инициализация активов + истории ---------- */
+/* ---------- Инициализация активов ---------- */
 function initAssets() {
   let fresh = false;
   ASSETS.forEach(a => {
@@ -85,7 +81,6 @@ function initAssets() {
   }
 }
 
-/* ---------- Курсы валют ---------- */
 async function fetchRates() {
   try {
     const res = await fetch('https://open.er-api.com/v6/latest/USD');
@@ -109,6 +104,23 @@ function fmtPrice(usd) {
   else if (v >= 0.01) d = 4;
   else d = 6;
   return v.toLocaleString('ru-RU', { minimumFractionDigits: d, maximumFractionDigits: d }) + ' ' + c;
+}
+
+/* ---------- Портфель и общий баланс ---------- */
+// Стоимость портфеля в USD по текущим рыночным ценам
+function portfolioValueUsd(w) {
+  if (!w) return 0;
+  let total = 0;
+  ASSETS.forEach(a => {
+    const amt = w.portfolio[a.id] || 0;
+    if (amt > 0) total += amt * state.assets[a.id].price;
+  });
+  return total;
+}
+// Общий баланс в USD = свободные + портфель
+function totalBalanceUsd(w) {
+  if (!w) return 0;
+  return (w.balanceUsd || 0) + portfolioValueUsd(w);
 }
 
 /* ---------- NPC-рынок ---------- */
@@ -142,13 +154,19 @@ function marketTick() {
   if (currentChartAsset) { renderChart(); updateTradeInfo(); }
 }
 
-/* ---------- Рендер каталога ---------- */
+/* ---------- Каталог ---------- */
 function renderCatalog() {
   const list = document.getElementById('assetList');
   if (!list) return;
 
   const w = getWallet();
-  document.getElementById('balanceValue').textContent = w ? fmtPrice(w.balanceUsd) : fmtPrice(0);
+  const free = w ? w.balanceUsd : 0;
+  const inAssets = portfolioValueUsd(w);
+  const total = free + inAssets;
+
+  document.getElementById('balanceValue').textContent = fmtPrice(total);
+  document.getElementById('balanceSub').textContent =
+    `Свободно: ${fmtPrice(free)} · В активах: ${fmtPrice(inAssets)}`;
   document.getElementById('walletIdInline').textContent = w ? w.id : '—';
 
   list.innerHTML = '';
@@ -186,7 +204,7 @@ function renderFeed() {
   feed.innerHTML = '';
   state.feed.slice(0, 40).forEach(tr => {
     const sideCls = tr.side === 'buy' ? 'side-buy' : 'side-sell';
-    const sideTxt = tr.side === 'buy' ? 'КУПИЛ' : 'ПРОДАЛ';
+    const sideTxt = tr.side === 'buy' ? 'Покупка' : 'Продажа';
     const time = new Date(tr.t).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
     const item = document.createElement('div');
     item.className = 'trade-item';
@@ -221,15 +239,15 @@ function renderChart() {
   const from = now - PERIOD_MS[currentPeriod];
   let pts = asset.history.filter(p => p.t >= from);
   if (pts.length < 2) pts = asset.history.slice(-2);
-  drawChart(pts, a.color);
+  drawChart(pts);
 }
 
 function iconDataUrl(a) {
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><rect width="80" height="80" rx="40" fill="${a.color}"/><text x="50%" y="55%" font-family="Arial" font-size="34" font-weight="bold" fill="#fff" text-anchor="middle" dominant-baseline="middle">${a.ticker[0]}</text></svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><rect width="80" height="80" rx="20" fill="${a.color}"/><text x="50%" y="55%" font-family="Arial" font-size="34" font-weight="bold" fill="#fff" text-anchor="middle" dominant-baseline="middle">${a.ticker[0]}</text></svg>`;
   return 'data:image/svg+xml;utf8,' + encodeURIComponent(svg);
 }
 
-function drawChart(pts, color) {
+function drawChart(pts) {
   const canvas = document.getElementById('chartCanvas');
   const dpr = window.devicePixelRatio || 1;
   const rect = canvas.getBoundingClientRect();
@@ -243,7 +261,7 @@ function drawChart(pts, color) {
   const range = (max - min) || 1;
   ctx.clearRect(0, 0, W, H);
   const growth = prices[prices.length - 1] >= prices[0];
-  const lineColor = growth ? '#22c55e' : '#ef4444';
+  const lineColor = growth ? '#1fbf6b' : '#e5484d';
   const x = i => pad + (i / (pts.length - 1)) * (W - pad * 2);
   const y = p => H - pad - ((p - min) / range) * (H - pad * 2);
   const grad = ctx.createLinearGradient(0, 0, 0, H);
@@ -272,13 +290,13 @@ function updateTradeInfo() {
   const a = ASSETS.find(x => x.id === currentChartAsset);
   if (!a) return;
   const price = state.assets[a.id].price;
-  const info = document.getElementById('tradeInfo');
   const amtEl = document.getElementById('tradeAmount');
   const amt = parseFloat(amtEl.value) || 0;
   const cost = amt * price;
   const fee = cost * FEE;
   const own = w ? (w.portfolio[a.id] || 0) : 0;
-  info.textContent = `Цена: ${fmtPrice(price)} · Комиссия 5% · В портфеле: ${own} ${a.ticker}` +
+  document.getElementById('tradeInfo').textContent =
+    `Цена: ${fmtPrice(price)} · Комиссия 5% · В портфеле: ${own} ${a.ticker}` +
     (amt > 0 ? ` · К сделке: ${fmtPrice(cost + fee)}` : '');
   document.getElementById('buyBtn').disabled = !w;
   document.getElementById('sellBtn').disabled = !w;
@@ -325,7 +343,7 @@ function renderProfile() {
   const w = getWallet();
   document.getElementById('profLogin').textContent = w ? w.login : '—';
   document.getElementById('profId').textContent = w ? w.id : '—';
-  document.getElementById('profBalance').textContent = w ? fmtPrice(w.balanceUsd) : fmtPrice(0);
+  document.getElementById('profBalance').textContent = fmtPrice(totalBalanceUsd(w));
 
   const port = document.getElementById('portfolio');
   port.innerHTML = '';
@@ -376,7 +394,7 @@ function openModal(id) { document.getElementById(id).classList.add('active'); }
 function closeModal(id) { document.getElementById(id).classList.remove('active'); }
 function closeAllModals() { document.querySelectorAll('.modal').forEach(m => m.classList.remove('active')); }
 
-/* ---------- Регистрация ---------- */
+/* ---------- Регистрация / вход ---------- */
 function registerWallet() {
   const login = document.getElementById('regLogin').value.trim();
   const pass = document.getElementById('regPass').value;
@@ -384,20 +402,16 @@ function registerWallet() {
   if (pass.length < 4) return alert('Пароль минимум 4 символа');
   if (state.wallets[login]) return alert('Такой логин уже есть');
   const id = 'HLV-' + Math.random().toString(36).slice(2, 6).toUpperCase() + '-' + Math.random().toString(36).slice(2, 6).toUpperCase();
-  state.wallets[login] = {
-    login, passHash: hashPass(pass), id,
-    balanceUsd: 0, portfolio: {}, history: [], tgClaimed: false
-  };
+  state.wallets[login] = { login, passHash: hashPass(pass), id, balanceUsd: 0, portfolio: {}, history: [], tgClaimed: false };
   state.activeLogin = login;
   saveState();
   closeModal('modalRegister');
   document.getElementById('regLogin').value = '';
   document.getElementById('regPass').value = '';
   renderCatalog(); renderProfile(); renderSettings();
-  openModal('modalTg'); // окно бонуса при регистрации
+  openModal('modalTg');
 }
 
-/* ---------- Вход ---------- */
 function loginWallet() {
   const login = document.getElementById('logLogin').value.trim();
   const pass = document.getElementById('logPass').value;
@@ -422,10 +436,10 @@ function claimTgBonus() {
   saveState();
   closeModal('modalTg');
   renderCatalog(); renderProfile(); renderSettings();
-  alert('Начислено 25 HAPL на портфель!');
+  alert('Начислено 25 HAPL на портфель');
 }
 
-/* ---------- Смена логина/пароля ---------- */
+/* ---------- Смена логина / пароля ---------- */
 function changeLogin() {
   const w = getWallet(); if (!w) return openModal('modalLogin');
   const newLogin = prompt('Новый логин:');
@@ -465,7 +479,9 @@ function showScreen(name) {
 function applyTheme() {
   document.documentElement.setAttribute('data-theme', state.theme);
   const btn = document.getElementById('themeBtn');
-  if (btn) btn.textContent = state.theme === 'dark' ? '🌙' : '☀️';
+  if (btn) btn.innerHTML = state.theme === 'dark'
+    ? '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12.8A9 9 0 1111.2 3 7 7 0 0021 12.8z"/></svg>'
+    : '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>';
 }
 function toggleTheme() {
   state.theme = state.theme === 'dark' ? 'light' : 'dark';
@@ -508,7 +524,6 @@ async function init() {
   document.getElementById('buyBtn').addEventListener('click', buyAsset);
   document.getElementById('sellBtn').addEventListener('click', sellAsset);
 
-  // Настройки
   document.querySelectorAll('#currencySeg button').forEach(b => {
     b.addEventListener('click', () => { state.currency = b.dataset.cur; saveState(); renderCatalog(); renderProfile(); renderSettings(); if (currentChartAsset) renderChart(); });
   });
@@ -528,22 +543,22 @@ async function init() {
     const msg = document.getElementById('supportMsg').value.trim();
     if (!msg) return alert('Введите сообщение');
     window.open(`https://t.me/${SUPPORT_TG.replace('@','')}`, '_blank');
-    alert('Сообщение скопировано. Напишите нам в Telegram @nucvec или на ' + SUPPORT_MAIL);
+    alert('Напишите нам в Telegram @nucvec или на ' + SUPPORT_MAIL);
     document.getElementById('supportMsg').value = '';
   });
 
-  // Модалки регистрации/входа
   document.getElementById('regSubmit').addEventListener('click', registerWallet);
   document.getElementById('regToLogin').addEventListener('click', () => { closeModal('modalRegister'); openModal('modalLogin'); });
   document.getElementById('logSubmit').addEventListener('click', loginWallet);
   document.getElementById('logToRegister').addEventListener('click', () => { closeModal('modalLogin'); openModal('modalRegister'); });
 
-  // Telegram-бонус
   document.getElementById('tgLink').href = TG_LINK;
+  document.getElementById('tgLink').addEventListener('click', () => {
+    window.open(TG_LINK, '_blank');
+  });
   document.getElementById('tgClaimed').addEventListener('click', claimTgBonus);
   document.getElementById('tgLater').addEventListener('click', () => closeModal('modalTg'));
 
-  // Клик по фону модалки
   document.querySelectorAll('.modal').forEach(m => {
     m.addEventListener('click', e => { if (e.target === m) m.classList.remove('active'); });
   });
