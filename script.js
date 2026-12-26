@@ -1,5 +1,5 @@
 /* =========================================================
-   HAPLEV — ядро v7 (Supabase + проверка почты + блокировка)
+   HAPLEV — ядро v8 (админка сохраняет доступ)
    ========================================================= */
 
 const SUPABASE_URL = 'https://pgprtjkcxqdhxcnnspcy.supabase.co';
@@ -9,6 +9,7 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 const TG_LINK = 'https://t.me/+2N6gpaAfaPVhYzhi';
 const SUPPORT_EMAIL = 'haplev.support@gmail.com';
 const ADMIN_KEY = '!\\¡H4P13V¡/!';
+const ADMIN_FLAG_KEY = 'haplev_admin_unlocked';
 
 const ASSETS = [
   { id: 'hapls', name: 'Hapls', ticker: 'HAPL', color: '#4f8cff', startPrice: 10,     drift: 0.0002, vol: 0.012, target: null },
@@ -23,7 +24,7 @@ const TICK_MS = 3000;
 const FEE = 0.05;
 
 /* ---------- Локальное состояние ---------- */
-const LOCAL_KEY = 'haplev_local_v7';
+const LOCAL_KEY = 'haplev_local_v8';
 function defaultLocal() {
   return {
     theme: 'dark',
@@ -48,6 +49,16 @@ function saveLocal() {
 }
 
 let wallet = null;
+
+/* ---------- Админ-доступ ---------- */
+function isAdminUnlocked() {
+  return localStorage.getItem(ADMIN_FLAG_KEY) === '1' || !!local.adminUnlocked;
+}
+function unlockAdmin() {
+  local.adminUnlocked = true;
+  saveLocal();
+  try { localStorage.setItem(ADMIN_FLAG_KEY, '1'); } catch (e) {}
+}
 
 /* ---------- Блокировка ---------- */
 function isBlocked() {
@@ -436,7 +447,7 @@ function renderSettings() {
   const tgBtn = document.getElementById('tgBonusBtn');
   if (wallet && wallet.tg_claimed) { tgBtn.disabled = true; tgBtn.textContent = 'Бонус уже получен'; }
   else { tgBtn.disabled = !wallet || isBlocked(); tgBtn.textContent = 'Подписаться и получить 25 HAPL'; }
-  document.getElementById('adminEnterBtn').textContent = local.adminUnlocked ? 'Открыть панель' : 'Войти в панель';
+  document.getElementById('adminEnterBtn').textContent = isAdminUnlocked() ? 'Открыть панель' : 'Войти в панель';
 }
 
 /* ---------- Модалки ---------- */
@@ -576,11 +587,16 @@ let admAsset = 'hapls';
 let admFoundWallet = null;
 
 function tryAdminEnter() {
-  if (local.adminUnlocked) { showScreen('admin'); return; }
+  if (isAdminUnlocked()) {
+    unlockAdmin();
+    document.getElementById('adminKeyInput').value = '';
+    renderSettings();
+    showScreen('admin');
+    return;
+  }
   const key = document.getElementById('adminKeyInput').value;
   if (key !== ADMIN_KEY) return alert('Неверный ключ');
-  local.adminUnlocked = true;
-  saveLocal();
+  unlockAdmin();
   document.getElementById('adminKeyInput').value = '';
   renderSettings();
   showScreen('admin');
@@ -705,7 +721,7 @@ function setAdmAsset(id) {
 
 /* ---------- Навигация ---------- */
 function showScreen(name) {
-  if (name === 'admin' && !local.adminUnlocked) return;
+  if (name === 'admin' && !isAdminUnlocked()) return;
   document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
   const el = document.getElementById('screen-' + name);
   if (el) el.classList.add('active');
@@ -736,6 +752,7 @@ async function init() {
   initAssets();
   await fetchRates();
   await restoreSession();
+  if (isAdminUnlocked()) { local.adminUnlocked = true; saveLocal(); }
   renderCatalog(); renderProfile(); renderSettings();
 
   document.getElementById('themeBtn').addEventListener('click', toggleTheme);
