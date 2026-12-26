@@ -1,5 +1,5 @@
 /* =========================================================
-   HAPLEV — ядро v5 (Supabase: кошельки + авторизация)
+   HAPLEV — ядро v6 (Supabase + проверка почты)
    ========================================================= */
 
 const SUPABASE_URL = 'https://pgprtjkcxqdhxcnnspcy.supabase.co';
@@ -23,8 +23,8 @@ const FEED_MAX = 40;
 const TICK_MS = 3000;
 const FEE = 0.05;
 
-/* ---------- Локальное состояние (рынок, тема, валюта) ---------- */
-const LOCAL_KEY = 'haplev_local_v5';
+/* ---------- Локальное состояние ---------- */
+const LOCAL_KEY = 'haplev_local_v6';
 function defaultLocal() {
   return {
     theme: 'dark',
@@ -48,10 +48,10 @@ function saveLocal() {
   try { localStorage.setItem(LOCAL_KEY, JSON.stringify(local)); } catch (e) {}
 }
 
-/* ---------- Текущий кошелёк (из Supabase) ---------- */
-let wallet = null; // { id, user_id, login, wallet_id, balance_usd, portfolio, tg_claimed }
+/* ---------- Текущий кошелёк ---------- */
+let wallet = null;
 
-/* ---------- Инициализация активов + истории ---------- */
+/* ---------- Инициализация активов ---------- */
 function initAssets() {
   let fresh = false;
   ASSETS.forEach(a => {
@@ -122,7 +122,7 @@ function totalBalanceUsd(w) {
   return Number(w.balance_usd || 0) + portfolioValueUsd(w);
 }
 
-/* ---------- NPC-рынок (локальный) ---------- */
+/* ---------- NPC-рынок ---------- */
 function marketTick() {
   ASSETS.forEach(a => {
     const asset = local.assets[a.id];
@@ -431,70 +431,91 @@ function openModal(id) { document.getElementById(id).classList.add('active'); }
 function closeModal(id) { document.getElementById(id).classList.remove('active'); }
 function closeAllModals() { document.querySelectorAll('.modal').forEach(m => m.classList.remove('active')); }
 
-/* ---------- Авторизация через Supabase ---------- */
-function loginToEmail(login) {
-  return login.trim().toLowerCase() + '@haplev.local';
-}
-
+/* ---------- Авторизация (Supabase + проверка почты) ---------- */
 async function registerWallet() {
-  const login = document.getElementById('regLogin').value.trim();
+  const email = document.getElementById('regLogin').value.trim();
   const pass = document.getElementById('regPass').value;
-  if (login.length < 3) return alert('Логин минимум 3 символа');
-  if (pass.length < 4) return alert('Пароль минимум 4 символа');
+  const pass2 = document.getElementById('regPass2').value;
 
-  const email = loginToEmail(login);
-  const { data: signData, error: signError } = await sb.auth.signUp({ email, password: pass });
-  if (signError) return alert('Ошибка регистрации: ' + signError.message);
+  if (!email.includes('@')) return alert('Введите корректный email');
+  if (pass.length < 6) return alert('Пароль минимум 6 символов');
+  if (pass !== pass2) return alert('Пароли не совпадают');
 
-  const userId = signData.user && signData.user.id;
-  if (!userId) return alert('Не удалось получить пользователя');
+  const { data, error } = await sb.auth.signUp({ email, password: pass });
+  if (error) return alert('Ошибка регистрации: ' + error.message);
 
-  // Проверяем, нет ли уже кошелька с таким логином
-  const { data: existing } = await sb.from('wallets').select('login').eq('login', login).maybeSingle();
-  if (existing) return alert('Такой логин уже есть');
+  if (data && data.user && data.user.identities && data.user.identities.length === 0) {
+    return alert('Этот email уже зарегистрирован');
+  }
 
-  const wid = 'HLV-' + Math.random().toString(36).slice(2, 6).toUpperCase() + '-' + Math.random().toString(36).slice(2, 6).toUpperCase();
-  const { data: wData, error: wError } = await sb.from('wallets').insert({
-    user_id: userId,
-    login,
-    wallet_id: wid,
-    balance_usd: 0,
-    portfolio: {},
-    tg_claimed: false
-  }).select().single();
-
-  if (wError) return alert('Ошибка создания кошелька: ' + wError.message);
-
-  wallet = wData;
   closeModal('modalRegister');
   document.getElementById('regLogin').value = '';
   document.getElementById('regPass').value = '';
-  renderCatalog(); renderProfile(); renderSettings();
-  openModal('modalTg');
+  document.getElementById('regPass2').value = '';
+  openModal('modalCheckEmail');
 }
 
 async function loginWallet() {
-  const login = document.getElementById('logLogin').value.trim();
+  const email = document.getElementById('logLogin').value.trim();
   const pass = document.getElementById('logPass').value;
-  const email = loginToEmail(login);
   const { error } = await sb.auth.signInWithPassword({ email, password: pass });
-  if (error) return alert('Неверный логин или пароль');
-  await loadWalletForCurrentUser(login);
+  if (error) {
+    if (error.message.toLowerCase().includes('email not confirmed')) {
+      return alert('Почта не подтверждена. Проверьте письмо и перейдите по ссылке.');
+    }
+    return alert('Неверный email или пароль');
+  }
+  await ensureWalletForCurrentUser(email);
   closeModal('modalLogin');
   document.getElementById('logLogin').value = '';
   document.getElementById('logPass').value = '';
   renderCatalog(); renderProfile(); renderSettings();
+  maybeOpenTgModal();
 }
 
-async function loadWalletForCurrentUser(login) {
+async function ensureWalletForCurrentUser(email) {
   const { data: userData } = await sb.auth.getUser();
   const uid = userData && userData.user && userData.user.id;
   if (!uid) { wallet = null; return; }
-  let query = sb.from('wallets').select('*').eq('user_id', uid);
-  if (login) query = query.eq('login', login);
-  const { data, error } = await query.maybeSingle();
+
+  let { data, error } = await sb
+    .from('wallets')
+    .select('*')
+    .eq('user_id', uid)
+    .maybeSingle();
+
   if (error) { console.error(error); wallet = null; return; }
-  wallet = data || null;
+
+  if (!data) {
+    const wid = 'HLV-' + Math.random().toString(36).slice(2, 6).toUpperCase() + '-' + Math.random().toString(36).slice(2, 6).toUpperCase();
+    const login = (email || '').split('@')[0] || ('user' + Math.floor(Math.random() * 10000));
+    const { data: created, error: createErr } = await sb
+      .from('wallets')
+      .insert({
+        user_id: uid,
+        login,
+        wallet_id: wid,
+        balance_usd: 0,
+        portfolio: {},
+        tg_claimed: false
+      })
+      .select()
+      .single();
+    if (createErr) { console.error(createErr); wallet = null; return; }
+    data = created;
+  }
+  wallet = data;
+}
+
+async function restoreSession() {
+  const { data } = await sb.auth.getSession();
+  const session = data && data.session;
+  if (!session) { wallet = null; return; }
+  await ensureWalletForCurrentUser((session.user && session.user.email) || '');
+}
+
+function maybeOpenTgModal() {
+  if (wallet && !wallet.tg_claimed) openModal('modalTg');
 }
 
 /* ---------- Telegram-бонус ---------- */
@@ -517,23 +538,22 @@ async function changeLogin() {
   if (!newLogin || newLogin.length < 3) return;
   const { data: existing } = await sb.from('wallets').select('login').eq('login', newLogin).maybeSingle();
   if (existing) return alert('Логин занят');
-  const oldLogin = wallet.login;
   wallet.login = newLogin;
   await saveWalletToDb();
-  alert('Логин изменён (email для входа остался прежним: ' + oldLogin + '@haplev.local)');
+  alert('Логин изменён');
   renderProfile(); renderSettings();
 }
 
 async function changePass() {
   if (!wallet) return openModal('modalLogin');
-  const newPass = prompt('Новый пароль (мин 4):');
-  if (!newPass || newPass.length < 4) return;
+  const newPass = prompt('Новый пароль (мин 6):');
+  if (!newPass || newPass.length < 6) return;
   const { error } = await sb.auth.updateUser({ password: newPass });
   if (error) return alert('Ошибка: ' + error.message);
   alert('Пароль изменён');
 }
 
-/* ---------- Админ-панель (через Supabase) ---------- */
+/* ---------- Админ-панель ---------- */
 let admType = 'asset';
 let admAsset = 'hapls';
 let admFoundWallet = null;
@@ -606,7 +626,6 @@ async function adminOperation(isGrant) {
     .eq('wallet_id', w.wallet_id);
   if (error) return alert('Ошибка: ' + error.message);
 
-  // Если это тот же кошелёк, что залогинен — обновим локально
   if (wallet && wallet.wallet_id === w.wallet_id) {
     wallet.portfolio = portfolio;
     wallet.balance_usd = balance;
@@ -674,14 +693,6 @@ function toggleTheme() {
   local.theme = local.theme === 'dark' ? 'light' : 'dark';
   applyTheme(); saveLocal(); renderSettings();
   if (currentChartAsset) renderChart();
-}
-
-/* ---------- Восстановление сессии ---------- */
-async function restoreSession() {
-  const { data } = await sb.auth.getSession();
-  const session = data && data.session;
-  if (!session) { wallet = null; return; }
-  await loadWalletForCurrentUser();
 }
 
 /* ---------- Старт ---------- */
@@ -762,6 +773,7 @@ async function init() {
   document.getElementById('regToLogin').addEventListener('click', () => { closeModal('modalRegister'); openModal('modalLogin'); });
   document.getElementById('logSubmit').addEventListener('click', loginWallet);
   document.getElementById('logToRegister').addEventListener('click', () => { closeModal('modalLogin'); openModal('modalRegister'); });
+  document.getElementById('checkEmailOk').addEventListener('click', () => closeModal('modalCheckEmail'));
 
   document.getElementById('tgLink').href = TG_LINK;
   document.getElementById('tgLink').addEventListener('click', () => {
