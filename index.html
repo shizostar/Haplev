@@ -127,6 +127,14 @@
         <button id="supportSend" class="btn">Отправить</button>
       </div>
     </div>
+
+    <div class="settings-group">
+      <div class="settings-label">Администрирование</div>
+      <div class="support-form">
+        <input id="adminKeyInput" class="modal-input" placeholder="Админ-ключ" autocomplete="off">
+        <button id="adminEnterBtn" class="btn">Войти в панель</button>
+      </div>
+    </div>
   </section>
 
   <!-- ПРОФИЛЬ -->
@@ -143,6 +151,50 @@
 
     <h2 class="section-title">История сделок</h2>
     <div id="history" class="history"></div>
+  </section>
+
+  <!-- АДМИН-ПАНЕЛЬ -->
+  <section id="screen-admin" class="screen">
+    <div class="chart-header">
+      <button id="adminBack" class="icon-btn back-btn" aria-label="Назад">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6"/></svg>
+      </button>
+      <div class="chart-title"><div class="chart-name">Админ-панель</div></div>
+    </div>
+
+    <div class="settings-group">
+      <div class="settings-label">Кошелёк (логин или ID)</div>
+      <input id="admWalletInput" class="modal-input" placeholder="Логин или ID" autocomplete="off">
+      <div id="admWalletInfo" class="adm-info"></div>
+    </div>
+
+    <div class="settings-group">
+      <div class="settings-label">Что начисляем / списываем</div>
+      <div class="seg" id="admTypeSeg">
+        <button data-type="asset" class="active">Актив</button>
+        <button data-type="money">Деньги (USD)</button>
+      </div>
+      <div id="admAssetWrap">
+        <div class="settings-label" style="margin-top:12px">Актив</div>
+        <div class="seg" id="admAssetSeg">
+          <button data-asset="hapls" class="active">Hapls</button>
+          <button data-asset="twads">Twads</button>
+          <button data-asset="blues">Blues</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="settings-group">
+      <div class="settings-label">Количество</div>
+      <input id="admAmount" class="modal-input" type="number" inputmode="decimal" min="0" placeholder="0">
+      <div class="wallet-actions" style="margin-top:12px">
+        <button id="admGrant" class="btn accent">Выдать</button>
+        <button id="admRevoke" class="btn danger">Списать</button>
+      </div>
+    </div>
+
+    <h2 class="section-title">Журнал операций</h2>
+    <div id="admLog" class="history"></div>
   </section>
 
 </main>
