@@ -1,5 +1,5 @@
 /* =========================================================
-   HAPLEV — ядро v9 (свечной график, спокойный рынок)
+   HAPLEV — ядро v10 (общий рынок через Supabase)
    ========================================================= */
 
 const SUPABASE_URL = 'https://pgprtjkcxqdhxcnnspcy.supabase.co';
@@ -11,35 +11,33 @@ const SUPPORT_EMAIL = 'haplev.support@gmail.com';
 const ADMIN_KEY = '!\\¡H4P13V¡/!';
 const ADMIN_FLAG_KEY = 'haplev_admin_unlocked';
 
-/* ---------- Активы (спокойнее рынок) ---------- */
 const ASSETS = [
-  { id: 'hapls', name: 'Hapls', ticker: 'HAPL', color: '#4f8cff', startPrice: 10,     drift: 0.00008, vol: 0.0045, target: null },
-  { id: 'twads', name: 'Twads', ticker: 'TWAD', color: '#a855f7', startPrice: 0.0012, drift: 0.00025, vol: 0.0100, target: null },
-  { id: 'blues', name: 'Blues', ticker: 'BLUS', color: '#1fbf6b', startPrice: 0.0244, drift: 0.00030, vol: 0.0120, target: 5 }
+  { id: 'hapls', name: 'Hapls', ticker: 'HAPL', color: '#4f8cff', startPrice: 10 },
+  { id: 'twads', name: 'Twads', ticker: 'TWAD', color: '#a855f7', startPrice: 0.0012 },
+  { id: 'blues', name: 'Blues', ticker: 'BLUS', color: '#1fbf6b', startPrice: 0.0244 }
 ];
 
 const PERIOD_MS = { hour: 3600e3, day: 86400e3, week: 7*86400e3, month: 30*86400e3, year: 365*86400e3 };
-/* Интервал одной свечи для каждого периода */
 const CANDLE_MS = {
-  hour:  60e3,            // 1 минута
-  day:   15 * 60e3,       // 15 минут
-  week:  2 * 3600e3,      // 2 часа
-  month: 12 * 3600e3,     // 12 часов
-  year:  24 * 3600e3      // 1 день
+  hour:  60e3,
+  day:   15 * 60e3,
+  week:  2 * 3600e3,
+  month: 12 * 3600e3,
+  year:  24 * 3600e3
 };
-const HISTORY_MAX = 6000;
 const FEED_MAX = 40;
-const TICK_MS = 7000;       // тик раз в 7 секунд
+const REFRESH_MS = 15000;
 const FEE = 0.05;
 
 /* ---------- Локальное состояние ---------- */
-const LOCAL_KEY = 'haplev_local_v9';
+const LOCAL_KEY = 'haplev_local_v10';
 function defaultLocal() {
   return {
     theme: 'dark',
     currency: 'USD',
     rates: { USD: 1, RUB: 92, EUR: 0.92 },
-    assets: {},
+    prices: { hapls: 10, twads: 0.0012, blues: 0.0244 },
+    history: { hapls: [], twads: [], blues: [] },
     feed: [],
     adminUnlocked: false,
     adminLog: []
@@ -79,49 +77,6 @@ function blockGuard() {
   return false;
 }
 
-/* ---------- Инициализация активов + история ---------- */
-function initAssets() {
-  let fresh = false;
-  ASSETS.forEach(a => {
-    if (!local.assets[a.id]) {
-      local.assets[a.id] = { price: a.startPrice, history: [] };
-      fresh = true;
-    }
-  });
-  if (fresh) {
-    const now = Date.now();
-    const totalPoints = 1800;
-    const span = PERIOD_MS.year;
-    ASSETS.forEach(a => {
-      const hist = [];
-      for (let i = totalPoints; i >= 0; i--) {
-        const t = now - (span * i / totalPoints);
-        const progress = (totalPoints - i) / totalPoints;
-        const base = a.startPrice * (1 + a.drift * totalPoints * progress);
-        const noise = (Math.random() - 0.5) * a.vol * base;
-        const price = Math.max(base + noise, a.startPrice * 0.2);
-        hist.push({ t: Math.round(t), p: +price.toFixed(8) });
-      }
-      local.assets[a.id].price = hist[hist.length - 1].p;
-      local.assets[a.id].history = hist;
-    });
-    saveLocal();
-  }
-}
-
-async function fetchRates() {
-  try {
-    const res = await fetch('https://open.er-api.com/v6/latest/USD');
-    const data = await res.json();
-    if (data && data.rates) {
-      local.rates.USD = 1;
-      local.rates.RUB = data.rates.RUB || local.rates.RUB;
-      local.rates.EUR = data.rates.EUR || local.rates.EUR;
-      saveLocal();
-    }
-  } catch (e) { console.warn('Курсы не загружены', e); }
-}
-
 /* ---------- Форматирование ---------- */
 function toCurrency(usd) { return usd * local.rates[local.currency]; }
 function fmtPrice(usd) {
@@ -141,7 +96,7 @@ function portfolioValueUsd(w) {
   const port = w.portfolio || {};
   ASSETS.forEach(a => {
     const amt = Number(port[a.id] || 0);
-    if (amt > 0) total += amt * local.assets[a.id].price;
+    if (amt > 0) total += amt * (local.prices[a.id] || 0);
   });
   return total;
 }
@@ -150,34 +105,26 @@ function totalBalanceUsd(w) {
   return Number(w.balance_usd || 0) + portfolioValueUsd(w);
 }
 
-/* ---------- NPC-рынок (спокойнее) ---------- */
-let tickCounter = 0;
-function marketTick() {
-  tickCounter++;
+/* ---------- Рынок: опрос Supabase ---------- */
+async function loadMarket() {
+  const [{ data: prices }, { data: feed }] = await Promise.all([
+    sb.from('market_prices').select('asset, price, updated_at'),
+    sb.from('market_feed').select('*').order('created_at', { ascending: false }).limit(FEED_MAX)
+  ]);
 
-  ASSETS.forEach(a => {
-    const asset = local.assets[a.id];
-    let p = asset.price;
-    let change = (Math.random() - 0.5 + a.drift) * a.vol;
-    if (a.target && p < a.target) {
-      const gap = (a.target - p) / a.target;
-      change += gap * 0.0005; // мягче подталкиваем к цели
-    }
-    p = p * (1 + change);
-    p = Math.max(p, a.startPrice * 0.1);
-    asset.price = +p.toFixed(8);
-    asset.history.push({ t: Date.now(), p: asset.price });
-    if (asset.history.length > HISTORY_MAX) asset.history.shift();
-  });
+  if (prices && prices.length) {
+    prices.forEach(p => { local.prices[p.asset] = Number(p.price); });
+  }
 
-  // Сделки реже: примерно раз в 2–3 тика
-  if (tickCounter % 2 === 0) {
-    const a = ASSETS[Math.floor(Math.random() * ASSETS.length)];
-    const side = Math.random() < 0.5 ? 'buy' : 'sell';
-    const baseAmt = a.id === 'twads' ? 800 : (a.id === 'blues' ? 400 : 12);
-    const amount = +(Math.random() * baseAmt + baseAmt * 0.1).toFixed(2);
-    local.feed.unshift({ t: Date.now(), asset: a.id, ticker: a.ticker, side, amount, price: local.assets[a.id].price });
-    while (local.feed.length > FEED_MAX) local.feed.pop();
+  if (feed) {
+    local.feed = feed.map(f => ({
+      t: new Date(f.created_at).getTime(),
+      asset: f.asset,
+      ticker: f.ticker,
+      side: f.side,
+      amount: Number(f.amount),
+      price: Number(f.price)
+    }));
   }
 
   saveLocal();
@@ -204,12 +151,12 @@ function renderCatalog() {
 
   list.innerHTML = '';
   ASSETS.forEach(a => {
-    const asset = local.assets[a.id];
-    const hist = asset.history;
+    const price = local.prices[a.id] || a.startPrice;
+    const hist = local.history[a.id] || [];
     const hourAgo = Date.now() - PERIOD_MS.hour;
     let ref = hist[0];
     for (let i = hist.length - 1; i >= 0; i--) { if (hist[i].t <= hourAgo) { ref = hist[i]; break; } }
-    const changePct = ref ? ((asset.price - ref.p) / ref.p) * 100 : 0;
+    const changePct = ref ? ((price - ref.p) / ref.p) * 100 : 0;
     const cls = changePct >= 0 ? 'up' : 'down';
     const sign = changePct >= 0 ? '+' : '';
 
@@ -222,7 +169,7 @@ function renderCatalog() {
         <div class="asset-ticker">${a.ticker}</div>
       </div>
       <div class="asset-price-block">
-        <div class="asset-price">${fmtPrice(asset.price)}</div>
+        <div class="asset-price">${fmtPrice(price)}</div>
         <div class="asset-change ${cls}">${sign}${changePct.toFixed(2)}%</div>
       </div>`;
     row.addEventListener('click', () => openChart(a.id));
@@ -235,7 +182,7 @@ function renderFeed() {
   const feed = document.getElementById('tradeFeed');
   if (!feed) return;
   feed.innerHTML = '';
-  local.feed.slice(0, 40).forEach(tr => {
+  local.feed.slice(0, FEED_MAX).forEach(tr => {
     const sideCls = tr.side === 'buy' ? 'side-buy' : 'side-sell';
     const sideTxt = tr.side === 'buy' ? 'Покупка' : 'Продажа';
     const time = new Date(tr.t).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -246,7 +193,7 @@ function renderFeed() {
   });
 }
 
-/* ---------- Свечной график ---------- */
+/* ---------- График ---------- */
 let currentChartAsset = null;
 let currentPeriod = 'hour';
 
@@ -259,19 +206,25 @@ function openChart(assetId) {
   updateTradeInfo();
 }
 
-function renderChart() {
+async function renderChart() {
   const a = ASSETS.find(x => x.id === currentChartAsset);
   if (!a) return;
-  const asset = local.assets[a.id];
+  const price = local.prices[a.id] || a.startPrice;
   document.getElementById('chartIcon').src = iconDataUrl(a);
   document.getElementById('chartName').textContent = a.name;
   document.getElementById('chartTicker').textContent = a.ticker;
-  document.getElementById('chartPrice').textContent = fmtPrice(asset.price);
+  document.getElementById('chartPrice').textContent = fmtPrice(price);
 
-  const now = Date.now();
-  const from = now - PERIOD_MS[currentPeriod];
-  let pts = asset.history.filter(p => p.t >= from);
-  if (pts.length < 2) pts = asset.history.slice(-2);
+  const from = new Date(Date.now() - PERIOD_MS[currentPeriod]).toISOString();
+  const { data: hist } = await sb
+    .from('market_history')
+    .select('price, created_at')
+    .eq('asset', a.id)
+    .gte('created_at', from)
+    .order('created_at', { ascending: true });
+
+  let pts = (hist || []).map(h => ({ t: new Date(h.created_at).getTime(), p: Number(h.price) }));
+  if (pts.length < 2) pts = [{ t: Date.now() - 60000, p: price }, { t: Date.now(), p: price }];
 
   const candles = buildCandles(pts, CANDLE_MS[currentPeriod]);
   drawCandles(candles);
@@ -282,7 +235,6 @@ function iconDataUrl(a) {
   return 'data:image/svg+xml;utf8,' + encodeURIComponent(svg);
 }
 
-/* Агрегация точек в свечи */
 function buildCandles(pts, intervalMs) {
   const candles = [];
   let cur = null;
@@ -330,7 +282,6 @@ function drawCandles(candles) {
   const x = i => padL + (i + 0.5) * (innerW / candles.length);
   const y = p => padT + (1 - (p - min) / range) * innerH;
 
-  /* ---- Сетка ---- */
   ctx.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue('--border').trim() || '#222b37';
   ctx.globalAlpha = 0.55;
   ctx.lineWidth = 1;
@@ -344,7 +295,6 @@ function drawCandles(candles) {
   }
   ctx.globalAlpha = 1;
 
-  /* ---- Свечи ---- */
   const candleW = Math.max(2, Math.min(10, (innerW / candles.length) * 0.62));
 
   candles.forEach((c, i) => {
@@ -353,7 +303,6 @@ function drawCandles(candles) {
     const color = up ? '#1fbf6b' : '#e5484d';
     const yO = y(c.o), yC = y(c.c), yH = y(c.h), yL = y(c.l);
 
-    // тень
     ctx.strokeStyle = color;
     ctx.lineWidth = 1;
     ctx.beginPath();
@@ -361,7 +310,6 @@ function drawCandles(candles) {
     ctx.lineTo(cx, yL);
     ctx.stroke();
 
-    // тело
     const top = Math.min(yO, yC);
     const bottom = Math.max(yO, yC);
     const bodyH = Math.max(1, bottom - top);
@@ -369,7 +317,6 @@ function drawCandles(candles) {
     ctx.fillRect(cx - candleW / 2, top, candleW, bodyH);
   });
 
-  /* ---- Последняя цена: пунктир + метка ---- */
   const last = candles[candles.length - 1];
   const lastColor = last.c >= last.o ? '#1fbf6b' : '#e5484d';
   const ly = y(last.c);
@@ -383,7 +330,6 @@ function drawCandles(candles) {
   ctx.setLineDash([]);
   ctx.globalAlpha = 1;
 
-  /* ---- Инфо под графиком ---- */
   const first = candles[0];
   const pct = ((last.c - first.o) / first.o) * 100;
   document.getElementById('chartInfo').innerHTML =
@@ -394,7 +340,7 @@ function drawCandles(candles) {
 function updateTradeInfo() {
   const a = ASSETS.find(x => x.id === currentChartAsset);
   if (!a) return;
-  const price = local.assets[a.id].price;
+  const price = local.prices[a.id] || a.startPrice;
   const amtEl = document.getElementById('tradeAmount');
   const amt = parseFloat(amtEl.value) || 0;
   const cost = amt * price;
@@ -439,7 +385,7 @@ async function buyAsset() {
   const a = ASSETS.find(x => x.id === currentChartAsset); if (!a) return;
   const amt = parseFloat(document.getElementById('tradeAmount').value) || 0;
   if (amt <= 0) return alert('Введите количество');
-  const price = local.assets[a.id].price;
+  const price = local.prices[a.id] || a.startPrice;
   const cost = amt * price * (1 + FEE);
   if (Number(wallet.balance_usd) < cost) return alert('Недостаточно средств');
   wallet.balance_usd = Number(wallet.balance_usd) - cost;
@@ -460,7 +406,7 @@ async function sellAsset() {
   wallet.portfolio = wallet.portfolio || {};
   const own = Number(wallet.portfolio[a.id] || 0);
   if (amt > own) return alert('Недостаточно активов в портфеле');
-  const price = local.assets[a.id].price;
+  const price = local.prices[a.id] || a.startPrice;
   const revenue = amt * price * (1 - FEE);
   const left = own - amt;
   if (left <= 0) delete wallet.portfolio[a.id]; else wallet.portfolio[a.id] = left;
@@ -490,7 +436,7 @@ async function renderProfile() {
         any = true;
         const item = document.createElement('div');
         item.className = 'portfolio-item';
-        item.innerHTML = `<span>${a.name} (${a.ticker})</span><b>${amt} · ${fmtPrice(amt * local.assets[a.id].price)}</b>`;
+        item.innerHTML = `<span>${a.name} (${a.ticker})</span><b>${amt} · ${fmtPrice(amt * (local.prices[a.id] || 0))}</b>`;
         port.appendChild(item);
       }
     });
@@ -830,13 +776,27 @@ function toggleTheme() {
   if (currentChartAsset) renderChart();
 }
 
+/* ---------- Курсы валют ---------- */
+async function fetchRates() {
+  try {
+    const res = await fetch('https://open.er-api.com/v6/latest/USD');
+    const data = await res.json();
+    if (data && data.rates) {
+      local.rates.USD = 1;
+      local.rates.RUB = data.rates.RUB || local.rates.RUB;
+      local.rates.EUR = data.rates.EUR || local.rates.EUR;
+      saveLocal();
+    }
+  } catch (e) { console.warn('Курсы не загружены', e); }
+}
+
 /* ---------- Старт ---------- */
 async function init() {
   applyTheme();
-  initAssets();
   await fetchRates();
   await restoreSession();
   if (isAdminUnlocked()) { local.adminUnlocked = true; saveLocal(); }
+  await loadMarket();
   renderCatalog(); renderProfile(); renderSettings();
 
   document.getElementById('themeBtn').addEventListener('click', toggleTheme);
@@ -860,7 +820,7 @@ async function init() {
   document.getElementById('tradeMax').addEventListener('click', () => {
     const a = ASSETS.find(x => x.id === currentChartAsset);
     if (!wallet || !a) return;
-    const price = local.assets[a.id].price;
+    const price = local.prices[a.id] || a.startPrice;
     const maxBuy = Number(wallet.balance_usd) / (price * (1 + FEE));
     document.getElementById('tradeAmount').value = +maxBuy.toFixed(6);
     updateTradeInfo();
@@ -928,8 +888,7 @@ async function init() {
   });
 
   window.addEventListener('resize', () => { if (currentChartAsset) renderChart(); });
-  setInterval(marketTick, TICK_MS);
-  marketTick();
+  setInterval(loadMarket, REFRESH_MS);
 }
 
 init();
