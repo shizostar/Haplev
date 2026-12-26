@@ -119,8 +119,7 @@
     <div class="settings-group">
       <div class="settings-label">Поддержка</div>
       <div class="support-box">
-        <div>Связь с саппортом: <b>@nucvec</b></div>
-        <div>Эл. почта: <b>nucv3c@gmail.com</b></div>
+        <div>Связаться с нами: <b>haplev.support@gmail.com</b></div>
       </div>
       <div class="support-form">
         <textarea id="supportMsg" placeholder="Опишите проблему" rows="3"></textarea>
@@ -144,6 +143,7 @@
       <div class="profile-row"><span>Логин</span><b id="profLogin">—</b></div>
       <div class="profile-row"><span>ID кошелька</span><b id="profId">—</b></div>
       <div class="profile-row"><span>Общий баланс</span><b id="profBalance">0.00</b></div>
+      <div class="profile-row"><span>Статус</span><b id="profBlocked">—</b></div>
     </div>
 
     <h2 class="section-title">Портфель</h2>
@@ -190,6 +190,14 @@
       <div class="wallet-actions" style="margin-top:12px">
         <button id="admGrant" class="btn accent">Выдать</button>
         <button id="admRevoke" class="btn danger">Списать</button>
+      </div>
+    </div>
+
+    <div class="settings-group">
+      <div class="settings-label">Блокировка кошелька</div>
+      <div class="wallet-actions">
+        <button id="admBlock" class="btn danger">Заблокировать</button>
+        <button id="admUnblock" class="btn">Разблокировать</button>
       </div>
     </div>
 
