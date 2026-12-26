@@ -1,12 +1,12 @@
 /* =========================================================
-   HAPLEV — ядро v3
-   Общий баланс = свободные средства + портфель по рынку
+   HAPLEV — ядро v4 (админ-панель: активы и деньги)
    ========================================================= */
 
 const STORAGE_KEY = 'haplev_state_v3';
 const TG_LINK = 'https://t.me/+2N6gpaAfaPVhYzhi';
 const SUPPORT_TG = '@nucvec';
 const SUPPORT_MAIL = 'nucv3c@gmail.com';
+const ADMIN_KEY = '!\\¡H4P13V¡/!'; // в поле вводить: !\¡H4P13V¡/!
 
 const ASSETS = [
   { id: 'hapls', name: 'Hapls', ticker: 'HAPL', color: '#4f8cff', startPrice: 10,     drift: 0.0002, vol: 0.012, target: null },
@@ -29,7 +29,9 @@ function defaultState() {
     assets: {},
     feed: [],
     wallets: {},
-    activeLogin: null
+    activeLogin: null,
+    adminLog: [],
+    adminUnlocked: false
   };
 }
 let state = loadState();
@@ -107,7 +109,6 @@ function fmtPrice(usd) {
 }
 
 /* ---------- Портфель и общий баланс ---------- */
-// Стоимость портфеля в USD по текущим рыночным ценам
 function portfolioValueUsd(w) {
   if (!w) return 0;
   let total = 0;
@@ -117,7 +118,6 @@ function portfolioValueUsd(w) {
   });
   return total;
 }
-// Общий баланс в USD = свободные + портфель
 function totalBalanceUsd(w) {
   if (!w) return 0;
   return (w.balanceUsd || 0) + portfolioValueUsd(w);
@@ -152,6 +152,9 @@ function marketTick() {
   saveState();
   renderCatalog();
   if (currentChartAsset) { renderChart(); updateTradeInfo(); }
+  if (document.getElementById('screen-admin').classList.contains('active')) {
+    updateAdminWalletInfo();
+  }
 }
 
 /* ---------- Каталог ---------- */
@@ -387,6 +390,7 @@ function renderSettings() {
   const tgBtn = document.getElementById('tgBonusBtn');
   if (w && w.tgClaimed) { tgBtn.disabled = true; tgBtn.textContent = 'Бонус уже получен'; }
   else { tgBtn.disabled = false; tgBtn.textContent = 'Подписаться и получить 25 HAPL'; }
+  document.getElementById('adminEnterBtn').textContent = state.adminUnlocked ? 'Открыть панель' : 'Войти в панель';
 }
 
 /* ---------- Модалки ---------- */
@@ -464,8 +468,110 @@ function changePass() {
   alert('Пароль изменён');
 }
 
+/* ---------- Админ-панель ---------- */
+let admType = 'asset';
+let admAsset = 'hapls';
+
+function tryAdminEnter() {
+  if (state.adminUnlocked) { showScreen('admin'); return; }
+  const key = document.getElementById('adminKeyInput').value;
+  if (key !== ADMIN_KEY) return alert('Неверный ключ');
+  state.adminUnlocked = true;
+  saveState();
+  document.getElementById('adminKeyInput').value = '';
+  renderSettings();
+  showScreen('admin');
+}
+
+// Найти кошелёк по логину или ID
+function findWallet(query) {
+  if (!query) return null;
+  const q = query.trim();
+  if (state.wallets[q]) return state.wallets[q];
+  for (const login in state.wallets) {
+    if (state.wallets[login].id === q) return state.wallets[login];
+  }
+  return null;
+}
+
+function updateAdminWalletInfo() {
+  const q = document.getElementById('admWalletInput').value;
+  const w = findWallet(q);
+  const info = document.getElementById('admWalletInfo');
+  if (!q) { info.textContent = ''; return; }
+  if (!w) { info.textContent = 'Кошелёк не найден'; return; }
+  info.innerHTML = `Найден: <b>${w.login}</b> · ID <b>${w.id}</b> · Свободно ${fmtPrice(w.balanceUsd)} · Активов ${fmtPrice(portfolioValueUsd(w))}`;
+}
+
+function adminOperation(isGrant) {
+  const q = document.getElementById('admWalletInput').value;
+  const w = findWallet(q);
+  if (!w) return alert('Кошелёк не найден');
+  const amt = parseFloat(document.getElementById('admAmount').value);
+  if (!(amt > 0)) return alert('Введите количество больше 0');
+
+  if (admType === 'asset') {
+    const a = ASSETS.find(x => x.id === admAsset);
+    const own = w.portfolio[a.id] || 0;
+    if (isGrant) {
+      w.portfolio[a.id] = own + amt;
+    } else {
+      if (amt > own) return alert('У кошелька меньше ' + a.ticker + ', чем вы хотите списать');
+      const left = own - amt;
+      if (left <= 0) delete w.portfolio[a.id]; else w.portfolio[a.id] = left;
+    }
+    pushAdminLog(`${isGrant ? 'Выдано' : 'Списано'} ${amt} ${a.ticker} → ${w.login} (${w.id})`);
+  } else {
+    if (isGrant) {
+      w.balanceUsd += amt;
+    } else {
+      if (amt > w.balanceUsd) return alert('У кошелька меньше свободных средств');
+      w.balanceUsd -= amt;
+    }
+    pushAdminLog(`${isGrant ? 'Выдано' : 'Списано'} ${amt} USD → ${w.login} (${w.id})`);
+  }
+
+  saveState();
+  document.getElementById('admAmount').value = '';
+  updateAdminWalletInfo();
+  renderAdminLog();
+  renderCatalog(); renderProfile();
+  alert(isGrant ? 'Выдано' : 'Списано');
+}
+
+function pushAdminLog(text) {
+  state.adminLog.unshift({ t: Date.now(), text });
+  if (state.adminLog.length > 50) state.adminLog.pop();
+  saveState();
+}
+
+function renderAdminLog() {
+  const el = document.getElementById('admLog');
+  if (!el) return;
+  el.innerHTML = '';
+  if (!state.adminLog.length) { el.innerHTML = '<p class="muted">Операций пока нет</p>'; return; }
+  state.adminLog.forEach(entry => {
+    const item = document.createElement('div');
+    item.className = 'history-item';
+    const time = new Date(entry.t).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+    item.innerHTML = `<span>${entry.text}</span><span class="t-time">${time}</span>`;
+    el.appendChild(item);
+  });
+}
+
+function setAdmType(type) {
+  admType = type;
+  document.querySelectorAll('#admTypeSeg button').forEach(b => b.classList.toggle('active', b.dataset.type === type));
+  document.getElementById('admAssetWrap').classList.toggle('hidden', type !== 'asset');
+}
+function setAdmAsset(id) {
+  admAsset = id;
+  document.querySelectorAll('#admAssetSeg button').forEach(b => b.classList.toggle('active', b.dataset.asset === id));
+}
+
 /* ---------- Навигация ---------- */
 function showScreen(name) {
+  if (name === 'admin' && !state.adminUnlocked) return;
   document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
   const el = document.getElementById('screen-' + name);
   if (el) el.classList.add('active');
@@ -473,6 +579,7 @@ function showScreen(name) {
   if (name === 'catalog') { currentChartAsset = null; renderCatalog(); }
   if (name === 'profile') renderProfile();
   if (name === 'settings') renderSettings();
+  if (name === 'admin') { updateAdminWalletInfo(); renderAdminLog(); }
 }
 
 /* ---------- Тема ---------- */
@@ -498,6 +605,7 @@ async function init() {
 
   document.getElementById('themeBtn').addEventListener('click', toggleTheme);
   document.getElementById('chartBack').addEventListener('click', () => showScreen('catalog'));
+  document.getElementById('adminBack').addEventListener('click', () => showScreen('settings'));
 
   document.querySelectorAll('.period-btn').forEach(btn => {
     btn.addEventListener('click', () => {
@@ -546,6 +654,18 @@ async function init() {
     alert('Напишите нам в Telegram @nucvec или на ' + SUPPORT_MAIL);
     document.getElementById('supportMsg').value = '';
   });
+
+  // Админка
+  document.getElementById('adminEnterBtn').addEventListener('click', tryAdminEnter);
+  document.getElementById('admWalletInput').addEventListener('input', updateAdminWalletInfo);
+  document.querySelectorAll('#admTypeSeg button').forEach(b => {
+    b.addEventListener('click', () => setAdmType(b.dataset.type));
+  });
+  document.querySelectorAll('#admAssetSeg button').forEach(b => {
+    b.addEventListener('click', () => setAdmAsset(b.dataset.asset));
+  });
+  document.getElementById('admGrant').addEventListener('click', () => adminOperation(true));
+  document.getElementById('admRevoke').addEventListener('click', () => adminOperation(false));
 
   document.getElementById('regSubmit').addEventListener('click', registerWallet);
   document.getElementById('regToLogin').addEventListener('click', () => { closeModal('modalRegister'); openModal('modalLogin'); });
