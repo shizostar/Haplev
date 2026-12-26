@@ -1,5 +1,5 @@
 /* =========================================================
-   HAPLEV — ядро v8 (админка сохраняет доступ)
+   HAPLEV — ядро v9 (свечной график, спокойный рынок)
    ========================================================= */
 
 const SUPABASE_URL = 'https://pgprtjkcxqdhxcnnspcy.supabase.co';
@@ -11,20 +11,29 @@ const SUPPORT_EMAIL = 'haplev.support@gmail.com';
 const ADMIN_KEY = '!\\¡H4P13V¡/!';
 const ADMIN_FLAG_KEY = 'haplev_admin_unlocked';
 
+/* ---------- Активы (спокойнее рынок) ---------- */
 const ASSETS = [
-  { id: 'hapls', name: 'Hapls', ticker: 'HAPL', color: '#4f8cff', startPrice: 10,     drift: 0.0002, vol: 0.012, target: null },
-  { id: 'twads', name: 'Twads', ticker: 'TWAD', color: '#a855f7', startPrice: 0.0012, drift: 0.0008, vol: 0.03,  target: null },
-  { id: 'blues', name: 'Blues', ticker: 'BLUS', color: '#1fbf6b', startPrice: 0.0244, drift: 0.0010, vol: 0.035, target: 5 }
+  { id: 'hapls', name: 'Hapls', ticker: 'HAPL', color: '#4f8cff', startPrice: 10,     drift: 0.00008, vol: 0.0045, target: null },
+  { id: 'twads', name: 'Twads', ticker: 'TWAD', color: '#a855f7', startPrice: 0.0012, drift: 0.00025, vol: 0.0100, target: null },
+  { id: 'blues', name: 'Blues', ticker: 'BLUS', color: '#1fbf6b', startPrice: 0.0244, drift: 0.00030, vol: 0.0120, target: 5 }
 ];
 
 const PERIOD_MS = { hour: 3600e3, day: 86400e3, week: 7*86400e3, month: 30*86400e3, year: 365*86400e3 };
-const HISTORY_MAX = 4000;
+/* Интервал одной свечи для каждого периода */
+const CANDLE_MS = {
+  hour:  60e3,            // 1 минута
+  day:   15 * 60e3,       // 15 минут
+  week:  2 * 3600e3,      // 2 часа
+  month: 12 * 3600e3,     // 12 часов
+  year:  24 * 3600e3      // 1 день
+};
+const HISTORY_MAX = 6000;
 const FEED_MAX = 40;
-const TICK_MS = 3000;
+const TICK_MS = 7000;       // тик раз в 7 секунд
 const FEE = 0.05;
 
 /* ---------- Локальное состояние ---------- */
-const LOCAL_KEY = 'haplev_local_v8';
+const LOCAL_KEY = 'haplev_local_v9';
 function defaultLocal() {
   return {
     theme: 'dark',
@@ -61,9 +70,7 @@ function unlockAdmin() {
 }
 
 /* ---------- Блокировка ---------- */
-function isBlocked() {
-  return !!(wallet && wallet.blocked);
-}
+function isBlocked() { return !!(wallet && wallet.blocked); }
 function blockGuard() {
   if (isBlocked()) {
     alert('Кошелёк заблокирован. Свяжитесь с поддержкой: ' + SUPPORT_EMAIL);
@@ -72,7 +79,7 @@ function blockGuard() {
   return false;
 }
 
-/* ---------- Инициализация активов ---------- */
+/* ---------- Инициализация активов + история ---------- */
 function initAssets() {
   let fresh = false;
   ASSETS.forEach(a => {
@@ -83,7 +90,7 @@ function initAssets() {
   });
   if (fresh) {
     const now = Date.now();
-    const totalPoints = 1500;
+    const totalPoints = 1800;
     const span = PERIOD_MS.year;
     ASSETS.forEach(a => {
       const hist = [];
@@ -143,15 +150,18 @@ function totalBalanceUsd(w) {
   return Number(w.balance_usd || 0) + portfolioValueUsd(w);
 }
 
-/* ---------- NPC-рынок ---------- */
+/* ---------- NPC-рынок (спокойнее) ---------- */
+let tickCounter = 0;
 function marketTick() {
+  tickCounter++;
+
   ASSETS.forEach(a => {
     const asset = local.assets[a.id];
     let p = asset.price;
     let change = (Math.random() - 0.5 + a.drift) * a.vol;
     if (a.target && p < a.target) {
       const gap = (a.target - p) / a.target;
-      change += gap * 0.002;
+      change += gap * 0.0005; // мягче подталкиваем к цели
     }
     p = p * (1 + change);
     p = Math.max(p, a.startPrice * 0.1);
@@ -160,14 +170,15 @@ function marketTick() {
     if (asset.history.length > HISTORY_MAX) asset.history.shift();
   });
 
-  const nTrades = 1 + Math.floor(Math.random() * 3);
-  for (let i = 0; i < nTrades; i++) {
+  // Сделки реже: примерно раз в 2–3 тика
+  if (tickCounter % 2 === 0) {
     const a = ASSETS[Math.floor(Math.random() * ASSETS.length)];
     const side = Math.random() < 0.5 ? 'buy' : 'sell';
-    const amount = +(Math.random() * (a.id === 'twads' ? 5000 : 50) + 1).toFixed(2);
+    const baseAmt = a.id === 'twads' ? 800 : (a.id === 'blues' ? 400 : 12);
+    const amount = +(Math.random() * baseAmt + baseAmt * 0.1).toFixed(2);
     local.feed.unshift({ t: Date.now(), asset: a.id, ticker: a.ticker, side, amount, price: local.assets[a.id].price });
+    while (local.feed.length > FEED_MAX) local.feed.pop();
   }
-  while (local.feed.length > FEED_MAX) local.feed.pop();
 
   saveLocal();
   renderCatalog();
@@ -235,7 +246,7 @@ function renderFeed() {
   });
 }
 
-/* ---------- График ---------- */
+/* ---------- Свечной график ---------- */
 let currentChartAsset = null;
 let currentPeriod = 'hour';
 
@@ -261,7 +272,9 @@ function renderChart() {
   const from = now - PERIOD_MS[currentPeriod];
   let pts = asset.history.filter(p => p.t >= from);
   if (pts.length < 2) pts = asset.history.slice(-2);
-  drawChart(pts);
+
+  const candles = buildCandles(pts, CANDLE_MS[currentPeriod]);
+  drawCandles(candles);
 }
 
 function iconDataUrl(a) {
@@ -269,7 +282,26 @@ function iconDataUrl(a) {
   return 'data:image/svg+xml;utf8,' + encodeURIComponent(svg);
 }
 
-function drawChart(pts) {
+/* Агрегация точек в свечи */
+function buildCandles(pts, intervalMs) {
+  const candles = [];
+  let cur = null;
+  pts.forEach(pt => {
+    const bucket = Math.floor(pt.t / intervalMs) * intervalMs;
+    if (!cur || cur.t !== bucket) {
+      if (cur) candles.push(cur);
+      cur = { t: bucket, o: pt.p, h: pt.p, l: pt.p, c: pt.p };
+    } else {
+      cur.h = Math.max(cur.h, pt.p);
+      cur.l = Math.min(cur.l, pt.p);
+      cur.c = pt.p;
+    }
+  });
+  if (cur) candles.push(cur);
+  return candles;
+}
+
+function drawCandles(candles) {
   const canvas = document.getElementById('chartCanvas');
   const dpr = window.devicePixelRatio || 1;
   const rect = canvas.getBoundingClientRect();
@@ -277,31 +309,83 @@ function drawChart(pts) {
   canvas.height = rect.height * dpr;
   const ctx = canvas.getContext('2d');
   ctx.scale(dpr, dpr);
-  const W = rect.width, H = rect.height, pad = 16;
-  const prices = pts.map(p => p.p);
-  const min = Math.min(...prices), max = Math.max(...prices);
-  const range = (max - min) || 1;
+
+  const W = rect.width, H = rect.height;
+  const padL = 10, padR = 10, padT = 14, padB = 18;
+  const innerW = W - padL - padR;
+  const innerH = H - padT - padB;
+
   ctx.clearRect(0, 0, W, H);
-  const growth = prices[prices.length - 1] >= prices[0];
-  const lineColor = growth ? '#1fbf6b' : '#e5484d';
-  const x = i => pad + (i / (pts.length - 1)) * (W - pad * 2);
-  const y = p => H - pad - ((p - min) / range) * (H - pad * 2);
-  const grad = ctx.createLinearGradient(0, 0, 0, H);
-  grad.addColorStop(0, lineColor + '55');
-  grad.addColorStop(1, lineColor + '00');
+
+  if (!candles.length) {
+    document.getElementById('chartInfo').textContent = 'Нет данных за период';
+    return;
+  }
+
+  const allPrices = candles.flatMap(c => [c.h, c.l]);
+  const min = Math.min(...allPrices);
+  const max = Math.max(...allPrices);
+  const range = (max - min) || 1;
+
+  const x = i => padL + (i + 0.5) * (innerW / candles.length);
+  const y = p => padT + (1 - (p - min) / range) * innerH;
+
+  /* ---- Сетка ---- */
+  ctx.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue('--border').trim() || '#222b37';
+  ctx.globalAlpha = 0.55;
+  ctx.lineWidth = 1;
+  const gridLines = 4;
+  for (let i = 0; i <= gridLines; i++) {
+    const gy = padT + (innerH * i / gridLines);
+    ctx.beginPath();
+    ctx.moveTo(padL, gy);
+    ctx.lineTo(W - padR, gy);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+
+  /* ---- Свечи ---- */
+  const candleW = Math.max(2, Math.min(10, (innerW / candles.length) * 0.62));
+
+  candles.forEach((c, i) => {
+    const cx = x(i);
+    const up = c.c >= c.o;
+    const color = up ? '#1fbf6b' : '#e5484d';
+    const yO = y(c.o), yC = y(c.c), yH = y(c.h), yL = y(c.l);
+
+    // тень
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(cx, yH);
+    ctx.lineTo(cx, yL);
+    ctx.stroke();
+
+    // тело
+    const top = Math.min(yO, yC);
+    const bottom = Math.max(yO, yC);
+    const bodyH = Math.max(1, bottom - top);
+    ctx.fillStyle = color;
+    ctx.fillRect(cx - candleW / 2, top, candleW, bodyH);
+  });
+
+  /* ---- Последняя цена: пунктир + метка ---- */
+  const last = candles[candles.length - 1];
+  const lastColor = last.c >= last.o ? '#1fbf6b' : '#e5484d';
+  const ly = y(last.c);
+  ctx.strokeStyle = lastColor;
+  ctx.globalAlpha = 0.6;
+  ctx.setLineDash([4, 4]);
   ctx.beginPath();
-  ctx.moveTo(x(0), y(prices[0]));
-  for (let i = 1; i < prices.length; i++) ctx.lineTo(x(i), y(prices[i]));
-  ctx.lineTo(x(prices.length - 1), H - pad);
-  ctx.lineTo(x(0), H - pad);
-  ctx.closePath(); ctx.fillStyle = grad; ctx.fill();
-  ctx.beginPath();
-  ctx.moveTo(x(0), y(prices[0]));
-  for (let i = 1; i < prices.length; i++) ctx.lineTo(x(i), y(prices[i]));
-  ctx.strokeStyle = lineColor; ctx.lineWidth = 2; ctx.stroke();
-  ctx.beginPath(); ctx.arc(x(prices.length - 1), y(prices[prices.length - 1]), 4, 0, Math.PI * 2);
-  ctx.fillStyle = lineColor; ctx.fill();
-  const pct = ((prices[prices.length - 1] - prices[0]) / prices[0]) * 100;
+  ctx.moveTo(padL, ly);
+  ctx.lineTo(W - padR, ly);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.globalAlpha = 1;
+
+  /* ---- Инфо под графиком ---- */
+  const first = candles[0];
+  const pct = ((last.c - first.o) / first.o) * 100;
   document.getElementById('chartInfo').innerHTML =
     `Изменение: <span class="${pct >= 0 ? 'up' : 'down'}">${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%</span> · Мин: ${fmtPrice(min)} · Макс: ${fmtPrice(max)}`;
 }
