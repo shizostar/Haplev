@@ -218,8 +218,9 @@
 <div id="modalRegister" class="modal">
   <div class="modal-box">
     <h3>Регистрация кошелька</h3>
-    <input id="regLogin" class="modal-input" placeholder="Логин" autocomplete="off">
-    <input id="regPass" class="modal-input" type="password" placeholder="Пароль" autocomplete="off">
+    <input id="regLogin" class="modal-input" type="email" placeholder="Email" autocomplete="email">
+    <input id="regPass" class="modal-input" type="password" placeholder="Пароль (мин. 6)" autocomplete="new-password">
+    <input id="regPass2" class="modal-input" type="password" placeholder="Повторите пароль" autocomplete="new-password">
     <button id="regSubmit" class="btn accent">Создать кошелёк</button>
     <button id="regToLogin" class="btn link">У меня уже есть кошелёк</button>
   </div>
@@ -229,10 +230,19 @@
 <div id="modalLogin" class="modal">
   <div class="modal-box">
     <h3>Вход в кошелёк</h3>
-    <input id="logLogin" class="modal-input" placeholder="Логин" autocomplete="off">
-    <input id="logPass" class="modal-input" type="password" placeholder="Пароль" autocomplete="off">
+    <input id="logLogin" class="modal-input" type="email" placeholder="Email" autocomplete="email">
+    <input id="logPass" class="modal-input" type="password" placeholder="Пароль" autocomplete="current-password">
     <button id="logSubmit" class="btn accent">Войти</button>
     <button id="logToRegister" class="btn link">Создать новый кошелёк</button>
+  </div>
+</div>
+
+<!-- МОДАЛКА: Проверьте почту -->
+<div id="modalCheckEmail" class="modal">
+  <div class="modal-box">
+    <h3>Подтвердите почту</h3>
+    <p class="muted">Мы отправили письмо со ссылкой для подтверждения. Перейдите по ней, чтобы активировать кошелёк.</p>
+    <button id="checkEmailOk" class="btn accent">Понятно</button>
   </div>
 </div>
 
@@ -246,6 +256,7 @@
   </div>
 </div>
 
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="script.js"></script>
 </body>
 </html>
