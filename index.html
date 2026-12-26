@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Haplev — криптобиржа</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="logo">Haplev</div>
+  <div class="top-right">
+    <button id="themeBtn" class="icon-btn" title="Тема">🌙</button>
+  </div>
+</header>
+
+<main id="app">
+
+  <!-- КАТАЛОГ -->
+  <section id="screen-catalog" class="screen active">
+    <div class="balance-card">
+      <div class="balance-label">Баланс</div>
+      <div class="balance-value" id="balanceValue">0.00</div>
+      <div class="wallet-id">ID: <span id="walletIdInline">—</span></div>
+    </div>
+
+    <h2 class="section-title">Активы</h2>
+    <div id="assetList" class="asset-list"></div>
+
+    <h2 class="section-title">Последние сделки рынка</h2>
+    <div id="tradeFeed" class="trade-feed"></div>
+  </section>
+
+  <!-- ГРАФИК -->
+  <section id="screen-chart" class="screen">
+    <div class="chart-header">
+      <button id="chartBack" class="icon-btn">←</button>
+      <div class="chart-title">
+        <img id="chartIcon" class="chart-icon" alt="">
+        <div>
+          <div id="chartName" class="chart-name"></div>
+          <div id="chartTicker" class="chart-ticker"></div>
+        </div>
+      </div>
+      <div id="chartPrice" class="chart-price"></div>
+    </div>
+
+    <div class="periods" id="periods">
+      <button data-period="hour" class="period-btn active">Час</button>
+      <button data-period="day" class="period-btn">День</button>
+      <button data-period="week" class="period-btn">Неделя</button>
+      <button data-period="month" class="period-btn">Месяц</button>
+      <button data-period="year" class="period-btn">Год</button>
+    </div>
+
+    <canvas id="chartCanvas" class="chart-canvas"></canvas>
+    <div class="chart-info" id="chartInfo"></div>
+
+    <div class="trade-panel">
+      <div class="trade-amount-row">
+        <input id="tradeAmount" type="number" inputmode="decimal" min="0" placeholder="Количество" class="trade-input">
+        <button id="tradeMax" class="icon-btn">Макс</button>
+      </div>
+      <div class="trade-info" id="tradeInfo"></div>
+      <div class="trade-buttons">
+        <button id="buyBtn" class="trade-btn buy">Купить</button>
+        <button id="sellBtn" class="trade-btn sell">Продать</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- НАСТРОЙКИ -->
+  <section id="screen-settings" class="screen">
+    <h2 class="section-title">Настройки</h2>
+
+    <div class="settings-group">
+      <div class="settings-label">Валюта отображения</div>
+      <div class="seg" id="currencySeg">
+        <button data-cur="USD">USD</button>
+        <button data-cur="RUB">RUB</button>
+        <button data-cur="EUR">EUR</button>
+      </div>
+    </div>
+
+    <div class="settings-group">
+      <div class="settings-label">Тема</div>
+      <div class="seg" id="themeSeg">
+        <button data-theme="dark">Тёмная</button>
+        <button data-theme="light">Светлая</button>
+      </div>
+    </div>
+
+    <div class="settings-group">
+      <div class="settings-label">Кошелёк</div>
+      <div class="wallet-actions">
+        <button id="addWalletBtn" class="btn">Добавить кошелёк</button>
+        <button id="switchWalletBtn" class="btn">Сменить кошелёк</button>
+        <button id="logoutBtn" class="btn danger">Выйти</button>
+      </div>
+    </div>
+
+    <div class="settings-group">
+      <div class="settings-label">Безопасность</div>
+      <div class="wallet-actions">
+        <button id="changeLoginBtn" class="btn">Сменить логин</button>
+        <button id="changePassBtn" class="btn">Сменить пароль</button>
+      </div>
+    </div>
+
+    <div class="settings-group">
+      <div class="settings-label">Telegram</div>
+      <button id="tgBonusBtn" class="btn accent">Подписаться и получить 25 HAPL</button>
+    </div>
+
+    <div class="settings-group">
+      <div class="settings-label">Поддержка</div>
+      <div class="support-box">
+        <p>Связь с нами: <b>@nucvec</b> в Telegram</p>
+        <p>Почта: <b>nucv3c@gmail.com</b></p>
+      </div>
+      <div class="support-form">
+        <textarea id="supportMsg" placeholder="Опишите проблему..." rows="3"></textarea>
+        <button id="supportSend" class="btn">Отправить</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ПРОФИЛЬ -->
+  <section id="screen-profile" class="screen">
+    <h2 class="section-title">Профиль</h2>
+    <div class="profile-card">
+      <div class="profile-row"><span>Логин</span><b id="profLogin">—</b></div>
+      <div class="profile-row"><span>ID кошелька</span><b id="profId">—</b></div>
+      <div class="profile-row"><span>Баланс</span><b id="profBalance">0.00</b></div>
+    </div>
+
+    <h2 class="section-title">Портфель</h2>
+    <div id="portfolio" class="portfolio"></div>
+
+    <h2 class="section-title">История сделок</h2>
+    <div id="history" class="history"></div>
+  </section>
+
+</main>
+
+<nav class="bottom-nav">
+  <button class="nav-btn active" data-screen="catalog">📊<span>Каталог</span></button>
+  <button class="nav-btn" data-screen="settings">⚙️<span>Настройки</span></button>
+  <button class="nav-btn" data-screen="profile">👤<span>Профиль</span></button>
+</nav>
+
+<!-- МОДАЛКА: Регистрация -->
+<div id="modalRegister" class="modal">
+  <div class="modal-box">
+    <h3>Регистрация кошелька</h3>
+    <input id="regLogin" class="modal-input" placeholder="Логин" autocomplete="off">
+    <input id="regPass" class="modal-input" type="password" placeholder="Пароль" autocomplete="off">
+    <button id="regSubmit" class="btn accent">Создать кошелёк</button>
+    <button id="regToLogin" class="btn link">У меня уже есть кошелёк</button>
+  </div>
+</div>
+
+<!-- МОДАЛКА: Вход -->
+<div id="modalLogin" class="modal">
+  <div class="modal-box">
+    <h3>Вход в кошелёк</h3>
+    <input id="logLogin" class="modal-input" placeholder="Логин" autocomplete="off">
+    <input id="logPass" class="modal-input" type="password" placeholder="Пароль" autocomplete="off">
+    <button id="logSubmit" class="btn accent">Войти</button>
+    <button id="logToRegister" class="btn link">Создать новый кошелёк</button>
+  </div>
+</div>
+
+<!-- МОДАЛКА: Telegram-бонус -->
+<div id="modalTg" class="modal">
+  <div class="modal-box">
+    <h3>Подпишись на наш Telegram канал — получи 25 монет Hapls абсолютно бесплатно!</h3>
+    <a href="https://t.me/+2N6gpaAfaPVhYzhi" target="_blank" class="btn accent" id="tgLink">Открыть канал</a>
+    <button id="tgClaimed" class="btn">Я подписался</button>
+    <button id="tgLater" class="btn link">Позже</button>
+  </div>
+</div>
+
+<script src="script.js"></script>
+</body>
+</html>
