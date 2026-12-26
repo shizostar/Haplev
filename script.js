@@ -1,5 +1,5 @@
 /* =========================================================
-   HAPLEV — ядро v6 (Supabase + проверка почты)
+   HAPLEV — ядро v7 (Supabase + проверка почты + блокировка)
    ========================================================= */
 
 const SUPABASE_URL = 'https://pgprtjkcxqdhxcnnspcy.supabase.co';
@@ -7,8 +7,7 @@ const SUPABASE_KEY = 'sb_publishable_VkNlTRayMkLm6xwZ9j9orw_0JXbjOiG';
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 const TG_LINK = 'https://t.me/+2N6gpaAfaPVhYzhi';
-const SUPPORT_TG = '@nucvec';
-const SUPPORT_MAIL = 'nucv3c@gmail.com';
+const SUPPORT_EMAIL = 'haplev.support@gmail.com';
 const ADMIN_KEY = '!\\¡H4P13V¡/!';
 
 const ASSETS = [
@@ -24,7 +23,7 @@ const TICK_MS = 3000;
 const FEE = 0.05;
 
 /* ---------- Локальное состояние ---------- */
-const LOCAL_KEY = 'haplev_local_v6';
+const LOCAL_KEY = 'haplev_local_v7';
 function defaultLocal() {
   return {
     theme: 'dark',
@@ -48,8 +47,19 @@ function saveLocal() {
   try { localStorage.setItem(LOCAL_KEY, JSON.stringify(local)); } catch (e) {}
 }
 
-/* ---------- Текущий кошелёк ---------- */
 let wallet = null;
+
+/* ---------- Блокировка ---------- */
+function isBlocked() {
+  return !!(wallet && wallet.blocked);
+}
+function blockGuard() {
+  if (isBlocked()) {
+    alert('Кошелёк заблокирован. Свяжитесь с поддержкой: ' + SUPPORT_EMAIL);
+    return true;
+  }
+  return false;
+}
 
 /* ---------- Инициализация активов ---------- */
 function initAssets() {
@@ -298,8 +308,8 @@ function updateTradeInfo() {
   document.getElementById('tradeInfo').textContent =
     `Цена: ${fmtPrice(price)} · Комиссия 5% · В портфеле: ${own} ${a.ticker}` +
     (amt > 0 ? ` · К сделке: ${fmtPrice(cost + fee)}` : '');
-  document.getElementById('buyBtn').disabled = !wallet;
-  document.getElementById('sellBtn').disabled = !wallet;
+  document.getElementById('buyBtn').disabled = !wallet || isBlocked();
+  document.getElementById('sellBtn').disabled = !wallet || isBlocked();
 }
 
 async function saveWalletToDb() {
@@ -330,6 +340,7 @@ async function addTransactionToDb(tx) {
 
 async function buyAsset() {
   if (!wallet) return openModal('modalLogin');
+  if (blockGuard()) return;
   const a = ASSETS.find(x => x.id === currentChartAsset); if (!a) return;
   const amt = parseFloat(document.getElementById('tradeAmount').value) || 0;
   if (amt <= 0) return alert('Введите количество');
@@ -347,6 +358,7 @@ async function buyAsset() {
 
 async function sellAsset() {
   if (!wallet) return openModal('modalLogin');
+  if (blockGuard()) return;
   const a = ASSETS.find(x => x.id === currentChartAsset); if (!a) return;
   const amt = parseFloat(document.getElementById('tradeAmount').value) || 0;
   if (amt <= 0) return alert('Введите количество');
@@ -369,6 +381,7 @@ async function renderProfile() {
   document.getElementById('profLogin').textContent = wallet ? wallet.login : '—';
   document.getElementById('profId').textContent = wallet ? wallet.wallet_id : '—';
   document.getElementById('profBalance').textContent = fmtPrice(totalBalanceUsd(wallet));
+  document.getElementById('profBlocked').textContent = wallet ? (wallet.blocked ? 'Заблокирован' : 'Активен') : '—';
 
   const port = document.getElementById('portfolio');
   port.innerHTML = '';
@@ -422,7 +435,7 @@ function renderSettings() {
   document.querySelectorAll('#themeSeg button').forEach(b => b.classList.toggle('active', b.dataset.theme === local.theme));
   const tgBtn = document.getElementById('tgBonusBtn');
   if (wallet && wallet.tg_claimed) { tgBtn.disabled = true; tgBtn.textContent = 'Бонус уже получен'; }
-  else { tgBtn.disabled = false; tgBtn.textContent = 'Подписаться и получить 25 HAPL'; }
+  else { tgBtn.disabled = !wallet || isBlocked(); tgBtn.textContent = 'Подписаться и получить 25 HAPL'; }
   document.getElementById('adminEnterBtn').textContent = local.adminUnlocked ? 'Открыть панель' : 'Войти в панель';
 }
 
@@ -431,7 +444,7 @@ function openModal(id) { document.getElementById(id).classList.add('active'); }
 function closeModal(id) { document.getElementById(id).classList.remove('active'); }
 function closeAllModals() { document.querySelectorAll('.modal').forEach(m => m.classList.remove('active')); }
 
-/* ---------- Авторизация (Supabase + проверка почты) ---------- */
+/* ---------- Авторизация ---------- */
 async function registerWallet() {
   const email = document.getElementById('regLogin').value.trim();
   const pass = document.getElementById('regPass').value;
@@ -497,7 +510,8 @@ async function ensureWalletForCurrentUser(email) {
         wallet_id: wid,
         balance_usd: 0,
         portfolio: {},
-        tg_claimed: false
+        tg_claimed: false,
+        blocked: false
       })
       .select()
       .single();
@@ -515,12 +529,13 @@ async function restoreSession() {
 }
 
 function maybeOpenTgModal() {
-  if (wallet && !wallet.tg_claimed) openModal('modalTg');
+  if (wallet && !wallet.tg_claimed && !wallet.blocked) openModal('modalTg');
 }
 
 /* ---------- Telegram-бонус ---------- */
 async function claimTgBonus() {
   if (!wallet) { closeModal('modalTg'); openModal('modalLogin'); return; }
+  if (blockGuard()) { closeModal('modalTg'); return; }
   if (wallet.tg_claimed) return alert('Бонус уже получен');
   wallet.portfolio = wallet.portfolio || {};
   wallet.portfolio.hapls = Number(wallet.portfolio.hapls || 0) + 25;
@@ -534,6 +549,7 @@ async function claimTgBonus() {
 /* ---------- Смена логина / пароля ---------- */
 async function changeLogin() {
   if (!wallet) return openModal('modalLogin');
+  if (blockGuard()) return;
   const newLogin = prompt('Новый логин:');
   if (!newLogin || newLogin.length < 3) return;
   const { data: existing } = await sb.from('wallets').select('login').eq('login', newLogin).maybeSingle();
@@ -546,6 +562,7 @@ async function changeLogin() {
 
 async function changePass() {
   if (!wallet) return openModal('modalLogin');
+  if (blockGuard()) return;
   const newPass = prompt('Новый пароль (мин 6):');
   if (!newPass || newPass.length < 6) return;
   const { error } = await sb.auth.updateUser({ password: newPass });
@@ -588,7 +605,8 @@ async function updateAdminWalletInfo() {
   const w = await findWalletAdmin(q);
   admFoundWallet = w;
   if (!w) { info.textContent = 'Кошелёк не найден'; return; }
-  info.innerHTML = `Найден: <b>${w.login}</b> · ID <b>${w.wallet_id}</b> · Свободно ${fmtPrice(w.balance_usd)} · Активов ${fmtPrice(portfolioValueUsd(w))}`;
+  info.innerHTML = `Найден: <b>${w.login}</b> · ID <b>${w.wallet_id}</b> · Свободно ${fmtPrice(w.balance_usd)} · Активов ${fmtPrice(portfolioValueUsd(w))}` +
+    (w.blocked ? ' · <b>ЗАБЛОКИРОВАН</b>' : '');
 }
 
 async function adminOperation(isGrant) {
@@ -636,6 +654,23 @@ async function adminOperation(isGrant) {
   renderAdminLog();
   renderCatalog(); renderProfile();
   alert(isGrant ? 'Выдано' : 'Списано');
+}
+
+async function adminSetBlocked(blocked) {
+  const w = admFoundWallet;
+  if (!w) return alert('Кошелёк не найден');
+  const { error } = await sb
+    .from('wallets')
+    .update({ blocked })
+    .eq('wallet_id', w.wallet_id);
+  if (error) return alert('Ошибка: ' + error.message);
+  w.blocked = blocked;
+  if (wallet && wallet.wallet_id === w.wallet_id) wallet.blocked = blocked;
+  await updateAdminWalletInfo();
+  pushAdminLog(`${blocked ? 'Заблокирован' : 'Разблокирован'} ${w.login} (${w.wallet_id})`);
+  renderAdminLog();
+  renderProfile(); renderSettings();
+  alert(blocked ? 'Кошелёк заблокирован' : 'Кошелёк разблокирован');
 }
 
 function pushAdminLog(text) {
@@ -748,12 +783,15 @@ async function init() {
   });
   document.getElementById('changeLoginBtn').addEventListener('click', changeLogin);
   document.getElementById('changePassBtn').addEventListener('click', changePass);
-  document.getElementById('tgBonusBtn').addEventListener('click', () => openModal('modalTg'));
+  document.getElementById('tgBonusBtn').addEventListener('click', () => {
+    if (!wallet) return openModal('modalLogin');
+    if (blockGuard()) return;
+    openModal('modalTg');
+  });
   document.getElementById('supportSend').addEventListener('click', () => {
     const msg = document.getElementById('supportMsg').value.trim();
     if (!msg) return alert('Введите сообщение');
-    window.open(`https://t.me/${SUPPORT_TG.replace('@','')}`, '_blank');
-    alert('Напишите нам в Telegram @nucvec или на ' + SUPPORT_MAIL);
+    window.location.href = `mailto:${SUPPORT_EMAIL}?subject=Haplev%20Support&body=${encodeURIComponent(msg)}`;
     document.getElementById('supportMsg').value = '';
   });
 
@@ -768,6 +806,8 @@ async function init() {
   });
   document.getElementById('admGrant').addEventListener('click', () => adminOperation(true));
   document.getElementById('admRevoke').addEventListener('click', () => adminOperation(false));
+  document.getElementById('admBlock').addEventListener('click', () => adminSetBlocked(true));
+  document.getElementById('admUnblock').addEventListener('click', () => adminSetBlocked(false));
 
   document.getElementById('regSubmit').addEventListener('click', registerWallet);
   document.getElementById('regToLogin').addEventListener('click', () => { closeModal('modalRegister'); openModal('modalLogin'); });
