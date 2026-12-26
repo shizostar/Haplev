@@ -3,15 +3,15 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>Haplev — криптобиржа</title>
+<title>Haplev — цифровая биржа</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 
 <header class="topbar">
-  <div class="logo">Haplev</div>
+  <div class="logo">HAPLEV</div>
   <div class="top-right">
-    <button id="themeBtn" class="icon-btn" title="Тема">🌙</button>
+    <button id="themeBtn" class="icon-btn" aria-label="Сменить тему"></button>
   </div>
 </header>
 
@@ -20,22 +20,25 @@
   <!-- КАТАЛОГ -->
   <section id="screen-catalog" class="screen active">
     <div class="balance-card">
-      <div class="balance-label">Баланс</div>
+      <div class="balance-label">Общий баланс</div>
       <div class="balance-value" id="balanceValue">0.00</div>
-      <div class="wallet-id">ID: <span id="walletIdInline">—</span></div>
+      <div class="balance-sub" id="balanceSub">Свободно: 0.00 · В активах: 0.00</div>
+      <div class="wallet-id">ID кошелька: <span id="walletIdInline">—</span></div>
     </div>
 
     <h2 class="section-title">Активы</h2>
     <div id="assetList" class="asset-list"></div>
 
-    <h2 class="section-title">Последние сделки рынка</h2>
+    <h2 class="section-title">Лента рынка</h2>
     <div id="tradeFeed" class="trade-feed"></div>
   </section>
 
   <!-- ГРАФИК -->
   <section id="screen-chart" class="screen">
     <div class="chart-header">
-      <button id="chartBack" class="icon-btn">←</button>
+      <button id="chartBack" class="icon-btn back-btn" aria-label="Назад">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6"/></svg>
+      </button>
       <div class="chart-title">
         <img id="chartIcon" class="chart-icon" alt="">
         <div>
@@ -60,7 +63,7 @@
     <div class="trade-panel">
       <div class="trade-amount-row">
         <input id="tradeAmount" type="number" inputmode="decimal" min="0" placeholder="Количество" class="trade-input">
-        <button id="tradeMax" class="icon-btn">Макс</button>
+        <button id="tradeMax" class="btn small">Макс</button>
       </div>
       <div class="trade-info" id="tradeInfo"></div>
       <div class="trade-buttons">
@@ -116,11 +119,11 @@
     <div class="settings-group">
       <div class="settings-label">Поддержка</div>
       <div class="support-box">
-        <p>Связь с нами: <b>@nucvec</b> в Telegram</p>
-        <p>Почта: <b>nucv3c@gmail.com</b></p>
+        <div>Связь с саппортом: <b>@nucvec</b></div>
+        <div>Эл. почта: <b>nucv3c@gmail.com</b></div>
       </div>
       <div class="support-form">
-        <textarea id="supportMsg" placeholder="Опишите проблему..." rows="3"></textarea>
+        <textarea id="supportMsg" placeholder="Опишите проблему" rows="3"></textarea>
         <button id="supportSend" class="btn">Отправить</button>
       </div>
     </div>
@@ -132,7 +135,7 @@
     <div class="profile-card">
       <div class="profile-row"><span>Логин</span><b id="profLogin">—</b></div>
       <div class="profile-row"><span>ID кошелька</span><b id="profId">—</b></div>
-      <div class="profile-row"><span>Баланс</span><b id="profBalance">0.00</b></div>
+      <div class="profile-row"><span>Общий баланс</span><b id="profBalance">0.00</b></div>
     </div>
 
     <h2 class="section-title">Портфель</h2>
@@ -145,9 +148,18 @@
 </main>
 
 <nav class="bottom-nav">
-  <button class="nav-btn active" data-screen="catalog">📊<span>Каталог</span></button>
-  <button class="nav-btn" data-screen="settings">⚙️<span>Настройки</span></button>
-  <button class="nav-btn" data-screen="profile">👤<span>Профиль</span></button>
+  <button class="nav-btn active" data-screen="catalog">
+    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 19V10M10 19V5M16 19v-7M22 19H2"/></svg>
+    <span>Каталог</span>
+  </button>
+  <button class="nav-btn" data-screen="settings">
+    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg>
+    <span>Настройки</span>
+  </button>
+  <button class="nav-btn" data-screen="profile">
+    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/></svg>
+    <span>Профиль</span>
+  </button>
 </nav>
 
 <!-- МОДАЛКА: Регистрация -->
@@ -176,7 +188,7 @@
 <div id="modalTg" class="modal">
   <div class="modal-box">
     <h3>Подпишись на наш Telegram канал — получи 25 монет Hapls абсолютно бесплатно!</h3>
-    <a href="https://t.me/+2N6gpaAfaPVhYzhi" target="_blank" class="btn accent" id="tgLink">Открыть канал</a>
+    <a href="https://t.me/+2N6gpaAfaPVhYzhi" target="_blank" rel="noopener" class="btn accent" id="tgLink">Открыть канал</a>
     <button id="tgClaimed" class="btn">Я подписался</button>
     <button id="tgLater" class="btn link">Позже</button>
   </div>
