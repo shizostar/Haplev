@@ -1,5 +1,5 @@
 /* =========================================================
-   HAPLEV — ядро v12 (переводы 1%, графики с осями и объёмами)
+   HAPLEV — ядро v13 (5 активов, SVG-иконки, PIN, переводы, лента)
    ========================================================= */
 
 const SUPABASE_URL = 'https://pgprtjkcxqdhxcnnspcy.supabase.co';
@@ -12,9 +12,11 @@ const ADMIN_KEY = '!\\¡H4P13V¡/!';
 const ADMIN_FLAG_KEY = 'haplev_admin_unlocked';
 
 const ASSETS = [
-  { id: 'hapls', name: 'Hapls', ticker: 'HAPL', color: '#4f8cff', startPrice: 10 },
+  { id: 'hapls', name: 'Hapls', ticker: 'HAPL', color: '#f5c542', startPrice: 10 },
   { id: 'twads', name: 'Twads', ticker: 'TWAD', color: '#a855f7', startPrice: 0.0012 },
-  { id: 'blues', name: 'Blues', ticker: 'BLUS', color: '#1fbf6b', startPrice: 0.0244 }
+  { id: 'blues', name: 'Blues', ticker: 'BLS',  color: '#2563eb', startPrice: 0.0244 },
+  { id: 'nexa',  name: 'Nexa',  ticker: 'NEXA', color: '#a855f7', startPrice: 2.0 },
+  { id: 'wego',  name: 'Wego',  ticker: 'WEGO', color: '#111827', startPrice: 0.8 }
 ];
 
 const PERIOD_MS = { hour: 3600e3, day: 86400e3, week: 7*86400e3, month: 30*86400e3, year: 365*86400e3 };
@@ -31,14 +33,14 @@ const FEE = 0.05;
 const TRANSFER_FEE = 0.01;
 
 /* ---------- Локальное состояние ---------- */
-const LOCAL_KEY = 'haplev_local_v12';
+const LOCAL_KEY = 'haplev_local_v13';
 function defaultLocal() {
   return {
     theme: 'dark',
     currency: 'USD',
     rates: { USD: 1, RUB: 92, EUR: 0.92 },
-    prices: { hapls: 10, twads: 0.0012, blues: 0.0244 },
-    changeHour: { hapls: 0, twads: 0, blues: 0 },
+    prices: { hapls: 10, twads: 0.0012, blues: 0.0244, nexa: 2.0, wego: 0.8 },
+    changeHour: { hapls: 0, twads: 0, blues: 0, nexa: 0, wego: 0 },
     feed: [],
     adminUnlocked: false,
     adminLog: []
@@ -78,6 +80,72 @@ function blockGuard() {
   return false;
 }
 
+/* ---------- PIN (локально) ---------- */
+function pinKey(walletId) { return 'haplev_pin_' + walletId; }
+function getPin(walletId) {
+  try { return localStorage.getItem(pinKey(walletId)); } catch (e) { return null; }
+}
+function setPinStorage(walletId, pin) {
+  try { localStorage.setItem(pinKey(walletId), pin); } catch (e) {}
+}
+function clearPinStorage(walletId) {
+  try { localStorage.removeItem(pinKey(walletId)); } catch (e) {}
+}
+
+let pinMode = null;
+let pinCallback = null;
+
+function openPinModal(mode, title, callback) {
+  pinMode = mode;
+  pinCallback = callback;
+  document.getElementById('pinTitle').textContent = title;
+  const inp1 = document.getElementById('pinInput');
+  const inp2 = document.getElementById('pinInput2');
+  inp1.value = '';
+  inp2.value = '';
+  inp1.placeholder = (mode === 'set' || mode === 'change') ? 'Новый PIN (4–8 цифр)' : 'PIN';
+  inp2.style.display = (mode === 'set' || mode === 'change') ? '' : 'none';
+  inp2.placeholder = 'Повторите PIN';
+  openModal('modalPin');
+  setTimeout(() => inp1.focus(), 50);
+}
+
+function closePinModal() {
+  closeModal('modalPin');
+  pinMode = null;
+  pinCallback = null;
+}
+
+function submitPinModal() {
+  const p1 = document.getElementById('pinInput').value.trim();
+  const p2 = document.getElementById('pinInput2').value.trim();
+
+  if (pinMode === 'set' || pinMode === 'change') {
+    if (!/^\d{4,8}$/.test(p1)) return alert('PIN должен быть 4–8 цифр');
+    if (p1 !== p2) return alert('PIN не совпадает');
+    if (!wallet) return alert('Войдите в кошелёк');
+    setPinStorage(wallet.wallet_id, p1);
+    closePinModal();
+    alert('PIN установлен');
+    return;
+  }
+
+  if (!/^\d{4,8}$/.test(p1)) return alert('Введите PIN');
+  const saved = wallet ? getPin(wallet.wallet_id) : null;
+  if (!saved) return alert('PIN не установлен');
+  if (saved !== p1) return alert('Неверный PIN');
+  const cb = pinCallback;
+  closePinModal();
+  if (typeof cb === 'function') cb();
+}
+
+function requirePin(title, callback) {
+  if (!wallet) return callback();
+  const saved = getPin(wallet.wallet_id);
+  if (!saved) return callback();
+  openPinModal('verify', title || 'Введите PIN', callback);
+}
+
 /* ---------- Форматирование ---------- */
 function toCurrency(usd) { return usd * local.rates[local.currency]; }
 function fmtPrice(usd) {
@@ -104,6 +172,54 @@ function portfolioValueUsd(w) {
 function totalBalanceUsd(w) {
   if (!w) return 0;
   return Number(w.balance_usd || 0) + portfolioValueUsd(w);
+}
+
+/* ---------- SVG-иконки активов ---------- */
+function iconDataUrl(a) {
+  let svg = '';
+  if (a.id === 'hapls') {
+    svg = `<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80" viewBox="0 0 80 80">
+      <polygon points="40,6 70,23 70,57 40,74 10,57 10,23" fill="#ef4444"/>
+      <polygon points="40,14 63,27 63,53 40,66 17,53 17,27" fill="#f5c542"/>
+    </svg>`;
+  } else if (a.id === 'twads') {
+    svg = `<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80" viewBox="0 0 80 80">
+      <defs>
+        <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="#d946ef"/>
+          <stop offset="100%" stop-color="#22d3ee"/>
+        </linearGradient>
+      </defs>
+      <polygon points="40,8 68,30 54,68 26,68 12,30" fill="url(#g)" stroke="#fff" stroke-width="2" stroke-linejoin="round"/>
+      <path d="M12 30 L40 40 L68 30 M40 8 L40 40 L26 68 M40 40 L54 68" fill="none" stroke="#fff" stroke-width="1.5" opacity="0.9"/>
+    </svg>`;
+  } else if (a.id === 'blues') {
+    svg = `<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80" viewBox="0 0 80 80">
+      <circle cx="40" cy="40" r="32" fill="#2563eb"/>
+      <circle cx="20" cy="20" r="6" fill="#60a5fa"/>
+      <circle cx="60" cy="60" r="5" fill="#60a5fa"/>
+      <text x="50%" y="55%" font-family="Arial" font-size="20" font-weight="bold" fill="#fff" text-anchor="middle" dominant-baseline="middle">BLS</text>
+    </svg>`;
+  } else if (a.id === 'nexa') {
+    svg = `<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80" viewBox="0 0 80 80">
+      <polygon points="40,6 74,40 40,74 6,40" fill="#a855f7"/>
+      <polygon points="40,18 62,40 40,62 18,40" fill="#c084fc" opacity="0.7"/>
+    </svg>`;
+  } else if (a.id === 'wego') {
+    svg = `<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80" viewBox="0 0 80 80">
+      <ellipse cx="40" cy="40" rx="34" ry="26" fill="#111827"/>
+      <g fill="#fff">
+        <path d="M22 34 h36 l6 10 h-48 z"/>
+        <ellipse cx="40" cy="26" rx="16" ry="10"/>
+        <rect x="26" y="30" width="28" height="4" rx="2"/>
+        <circle cx="33" cy="38" r="4" fill="#111827"/>
+        <circle cx="47" cy="38" r="4" fill="#111827"/>
+      </g>
+    </svg>`;
+  } else {
+    svg = `<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><rect width="80" height="80" rx="20" fill="${a.color}"/><text x="50%" y="55%" font-family="Arial" font-size="34" font-weight="bold" fill="#fff" text-anchor="middle" dominant-baseline="middle">${a.ticker[0]}</text></svg>`;
+  }
+  return 'data:image/svg+xml;utf8,' + encodeURIComponent(svg);
 }
 
 /* ---------- Рынок ---------- */
@@ -144,7 +260,8 @@ async function loadMarket() {
       ticker: f.ticker,
       side: f.side,
       amount: Number(f.amount),
-      price: Number(f.price)
+      price: Number(f.price),
+      isUser: !!f.is_user
     }));
   }
 
@@ -180,7 +297,7 @@ function renderCatalog() {
     const row = document.createElement('div');
     row.className = 'asset-row';
     row.innerHTML = `
-      <div class="asset-icon" style="background:${a.color}">${a.ticker[0]}</div>
+      <img class="asset-icon" src="${iconDataUrl(a)}" alt="">
       <div class="asset-name-block">
         <div class="asset-name">${a.name}</div>
         <div class="asset-ticker">${a.ticker}</div>
@@ -203,9 +320,10 @@ function renderFeed() {
     const sideCls = tr.side === 'buy' ? 'side-buy' : 'side-sell';
     const sideTxt = tr.side === 'buy' ? 'Покупка' : 'Продажа';
     const time = new Date(tr.t).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const mark = tr.isUser ? '<span class="user-mark"> · </span>' : '';
     const item = document.createElement('div');
     item.className = 'trade-item';
-    item.innerHTML = `<span><span class="${sideCls}">${sideTxt}</span> ${tr.amount} ${tr.ticker}</span><span class="t-time">${time}</span>`;
+    item.innerHTML = `<span><span class="${sideCls}">${sideTxt}</span> ${tr.amount} ${tr.ticker}${mark}</span><span class="t-time">${time}</span>`;
     feed.appendChild(item);
   });
 }
@@ -245,11 +363,6 @@ async function renderChart() {
 
   const candles = buildCandles(pts, CANDLE_MS[currentPeriod]);
   drawCandles(candles, currentPeriod);
-}
-
-function iconDataUrl(a) {
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><rect width="80" height="80" rx="20" fill="${a.color}"/><text x="50%" y="55%" font-family="Arial" font-size="34" font-weight="bold" fill="#fff" text-anchor="middle" dominant-baseline="middle">${a.ticker[0]}</text></svg>`;
-  return 'data:image/svg+xml;utf8,' + encodeURIComponent(svg);
 }
 
 function buildCandles(pts, intervalMs) {
@@ -313,7 +426,6 @@ function drawCandles(candles, period) {
   const borderColor = getComputedStyle(document.documentElement).getPropertyValue('--border').trim() || '#222b37';
   const textColor = getComputedStyle(document.documentElement).getPropertyValue('--text-muted').trim() || '#7d8899';
 
-  /* сетка по цене + подписи слева */
   ctx.strokeStyle = borderColor;
   ctx.fillStyle = textColor;
   ctx.font = '10px -apple-system, Arial';
@@ -333,7 +445,6 @@ function drawCandles(candles, period) {
   }
   ctx.globalAlpha = 1;
 
-  /* ось времени */
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
   const ticks = Math.min(5, candles.length);
@@ -343,7 +454,6 @@ function drawCandles(candles, period) {
     ctx.fillText(formatAxisTime(c.t, period), x(idx), H - padB + 6);
   }
 
-  /* свечи */
   const candleW = Math.max(3, Math.min(12, (innerW / candles.length) * 0.62));
   candles.forEach((c, i) => {
     const cx = x(i);
@@ -365,7 +475,6 @@ function drawCandles(candles, period) {
     ctx.fillRect(cx - candleW / 2, top, candleW, bodyH);
   });
 
-  /* объёмы */
   const volBarW = Math.max(2, Math.min(10, (innerW / candles.length) * 0.55));
   candles.forEach((c, i) => {
     const cx = x(i);
@@ -375,7 +484,6 @@ function drawCandles(candles, period) {
     ctx.fillRect(cx - volBarW / 2, volTop + (volH - h), volBarW, h);
   });
 
-  /* последняя цена */
   const last = candles[candles.length - 1];
   const lastColor = last.c >= last.o ? '#1fbf6b' : '#e5484d';
   const ly = y(last.c);
@@ -438,6 +546,18 @@ async function addTransactionToDb(tx) {
   if (error) console.error('Ошибка записи сделки', error);
 }
 
+async function addFeedTrade(a, side, amount, price) {
+  const { error } = await sb.from('market_feed').insert({
+    asset: a.id,
+    ticker: a.ticker,
+    side,
+    amount,
+    price,
+    is_user: true
+  });
+  if (error) console.error('Ошибка записи сделки в ленту', error);
+}
+
 async function buyAsset() {
   if (!wallet) return openModal('modalLogin');
   if (blockGuard()) return;
@@ -452,6 +572,7 @@ async function buyAsset() {
   wallet.portfolio[a.id] = Number(wallet.portfolio[a.id] || 0) + amt;
   await saveWalletToDb();
   await addTransactionToDb({ asset: a.id, side: 'buy', amount: amt, price, total: cost });
+  await addFeedTrade(a, 'buy', amt, price);
   updateTradeInfo(); renderCatalog(); renderProfile();
   alert('Куплено ' + amt + ' ' + a.ticker);
 }
@@ -472,6 +593,7 @@ async function sellAsset() {
   wallet.balance_usd = Number(wallet.balance_usd) + revenue;
   await saveWalletToDb();
   await addTransactionToDb({ asset: a.id, side: 'sell', amount: amt, price, total: revenue });
+  await addFeedTrade(a, 'sell', amt, price);
   updateTradeInfo(); renderCatalog(); renderProfile();
   alert('Продано ' + amt + ' ' + a.ticker);
 }
@@ -500,47 +622,46 @@ async function doTransfer() {
   if (!toQuery) return alert('Введите ID или логин получателя');
   if (!(amount > 0)) return alert('Введите сумму больше 0');
 
-  const recipient = await findWalletByQuery(toQuery);
-  if (!recipient) return alert('Получатель не найден');
-  if (recipient.wallet_id === wallet.wallet_id) return alert('Нельзя перевести самому себе');
-  if (recipient.blocked) return alert('Кошелёк получателя заблокирован');
+  requirePin('Подтвердите перевод PIN-кодом', async () => {
+    const recipient = await findWalletByQuery(toQuery);
+    if (!recipient) return alert('Получатель не найден');
+    if (recipient.wallet_id === wallet.wallet_id) return alert('Нельзя перевести самому себе');
+    if (recipient.blocked) return alert('Кошелёк получателя заблокирован');
 
-  const fee = amount * TRANSFER_FEE;
-  const totalDebit = amount + fee;
-  if (Number(wallet.balance_usd) < totalDebit) {
-    return alert(`Недостаточно средств. Нужно ${fmtPrice(totalDebit)} (включая комиссию 1%)`);
-  }
+    const fee = amount * TRANSFER_FEE;
+    const totalDebit = amount + fee;
+    if (Number(wallet.balance_usd) < totalDebit) {
+      return alert(`Недостаточно средств. Нужно ${fmtPrice(totalDebit)} (включая комиссию 1%)`);
+    }
 
-  // Списываем у отправителя сумму + комиссию
-  wallet.balance_usd = Number(wallet.balance_usd) - totalDebit;
-  await saveWalletToDb();
-
-  // Начисляем получателю сумму (без комиссии)
-  const newBalance = Number(recipient.balance_usd || 0) + amount;
-  const { error: rErr } = await sb
-    .from('wallets')
-    .update({ balance_usd: newBalance })
-    .eq('wallet_id', recipient.wallet_id);
-  if (rErr) {
-    wallet.balance_usd = Number(wallet.balance_usd) + totalDebit;
+    wallet.balance_usd = Number(wallet.balance_usd) - totalDebit;
     await saveWalletToDb();
-    return alert('Ошибка перевода: ' + rErr.message);
-  }
 
-  // Запись в transfers
-  const { error: tErr } = await sb.from('transfers').insert({
-    from_wallet: wallet.wallet_id,
-    to_wallet: recipient.wallet_id,
-    amount,
-    fee
+    const newBalance = Number(recipient.balance_usd || 0) + amount;
+    const { error: rErr } = await sb
+      .from('wallets')
+      .update({ balance_usd: newBalance })
+      .eq('wallet_id', recipient.wallet_id);
+    if (rErr) {
+      wallet.balance_usd = Number(wallet.balance_usd) + totalDebit;
+      await saveWalletToDb();
+      return alert('Ошибка перевода: ' + rErr.message);
+    }
+
+    const { error: tErr } = await sb.from('transfers').insert({
+      from_wallet: wallet.wallet_id,
+      to_wallet: recipient.wallet_id,
+      amount,
+      fee
+    });
+    if (tErr) console.error('transfers insert error', tErr);
+
+    document.getElementById('transferTo').value = '';
+    document.getElementById('transferAmount').value = '';
+    info.textContent = `Переведено ${fmtPrice(amount)} (комиссия ${fmtPrice(fee)}) → ${recipient.login} (${recipient.wallet_id})`;
+    renderCatalog(); renderProfile();
+    alert('Перевод выполнен');
   });
-  if (tErr) console.error('transfers insert error', tErr);
-
-  document.getElementById('transferTo').value = '';
-  document.getElementById('transferAmount').value = '';
-  info.textContent = `Переведено ${fmtPrice(amount)} (комиссия ${fmtPrice(fee)}) → ${recipient.login} (${recipient.wallet_id})`;
-  renderCatalog(); renderProfile();
-  alert('Перевод выполнен');
 }
 
 async function renderTransferHistory() {
@@ -636,6 +757,9 @@ function renderSettings() {
   if (wallet && wallet.tg_claimed) { tgBtn.disabled = true; tgBtn.textContent = 'Бонус уже получен'; }
   else { tgBtn.disabled = !wallet || isBlocked(); tgBtn.textContent = 'Подписаться и получить 25 HAPL'; }
   document.getElementById('adminEnterBtn').textContent = isAdminUnlocked() ? 'Открыть панель' : 'Войти в панель';
+
+  const hasPinNow = wallet && getPin(wallet.wallet_id);
+  document.getElementById('setPinBtn').textContent = hasPinNow ? 'Изменить PIN' : 'Установить PIN';
 }
 
 /* ---------- Модалки ---------- */
@@ -994,6 +1118,20 @@ async function init() {
   });
   document.getElementById('changeLoginBtn').addEventListener('click', changeLogin);
   document.getElementById('changePassBtn').addEventListener('click', changePass);
+  document.getElementById('setPinBtn').addEventListener('click', () => {
+    if (!wallet) return openModal('modalLogin');
+    if (blockGuard()) return;
+    const hasPinNow = !!getPin(wallet.wallet_id);
+    openPinModal(hasPinNow ? 'change' : 'set', hasPinNow ? 'Изменить PIN' : 'Установить PIN');
+  });
+  document.getElementById('clearPinBtn').addEventListener('click', () => {
+    if (!wallet) return openModal('modalLogin');
+    if (!getPin(wallet.wallet_id)) return alert('PIN не установлен');
+    if (!confirm('Снять PIN?')) return;
+    clearPinStorage(wallet.wallet_id);
+    renderSettings();
+    alert('PIN снят');
+  });
   document.getElementById('tgBonusBtn').addEventListener('click', () => {
     if (!wallet) return openModal('modalLogin');
     if (blockGuard()) return;
@@ -1008,6 +1146,10 @@ async function init() {
 
   // Переводы
   document.getElementById('transferBtn').addEventListener('click', doTransfer);
+
+  // PIN-модалка
+  document.getElementById('pinSubmit').addEventListener('click', submitPinModal);
+  document.getElementById('pinCancel').addEventListener('click', closePinModal);
 
   // Админка
   document.getElementById('adminEnterBtn').addEventListener('click', tryAdminEnter);
