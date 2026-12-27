@@ -1,5 +1,5 @@
 /* =========================================================
-   HAPLEV — ядро v14 (иконки по референсам, 5 активов, PIN, переводы)
+   HAPLEV — ядро v15 (UI: тосты, пульсация, скелетоны)
    ========================================================= */
 
 const SUPABASE_URL = 'https://pgprtjkcxqdhxcnnspcy.supabase.co';
@@ -33,7 +33,7 @@ const FEE = 0.05;
 const TRANSFER_FEE = 0.01;
 
 /* ---------- Локальное состояние ---------- */
-const LOCAL_KEY = 'haplev_local_v14';
+const LOCAL_KEY = 'haplev_local_v15';
 function defaultLocal() {
   return {
     theme: 'dark',
@@ -59,6 +59,23 @@ function saveLocal() {
 }
 
 let wallet = null;
+let marketLoadedOnce = false;
+let prevPrices = {};
+
+/* ---------- Тосты ---------- */
+function showToast(text, type) {
+  let wrap = document.querySelector('.toast-wrap');
+  if (!wrap) {
+    wrap = document.createElement('div');
+    wrap.className = 'toast-wrap';
+    document.body.appendChild(wrap);
+  }
+  const t = document.createElement('div');
+  t.className = 'toast' + (type === 'ok' ? ' ok' : type === 'err' ? ' err' : '');
+  t.textContent = text;
+  wrap.appendChild(t);
+  setTimeout(() => { t.remove(); }, 2600);
+}
 
 /* ---------- Админ-доступ ---------- */
 function isAdminUnlocked() {
@@ -74,7 +91,7 @@ function unlockAdmin() {
 function isBlocked() { return !!(wallet && wallet.blocked); }
 function blockGuard() {
   if (isBlocked()) {
-    alert('Кошелёк заблокирован. Свяжитесь с поддержкой: ' + SUPPORT_EMAIL);
+    showToast('Кошелёк заблокирован. Поддержка: ' + SUPPORT_EMAIL, 'err');
     return true;
   }
   return false;
@@ -121,19 +138,19 @@ function submitPinModal() {
   const p2 = document.getElementById('pinInput2').value.trim();
 
   if (pinMode === 'set' || pinMode === 'change') {
-    if (!/^\d{4,8}$/.test(p1)) return alert('PIN должен быть 4–8 цифр');
-    if (p1 !== p2) return alert('PIN не совпадает');
-    if (!wallet) return alert('Войдите в кошелёк');
+    if (!/^\d{4,8}$/.test(p1)) return showToast('PIN должен быть 4–8 цифр', 'err');
+    if (p1 !== p2) return showToast('PIN не совпадает', 'err');
+    if (!wallet) return showToast('Войдите в кошелёк', 'err');
     setPinStorage(wallet.wallet_id, p1);
     closePinModal();
-    alert('PIN установлен');
+    showToast('PIN установлен', 'ok');
     return;
   }
 
-  if (!/^\d{4,8}$/.test(p1)) return alert('Введите PIN');
+  if (!/^\d{4,8}$/.test(p1)) return showToast('Введите PIN', 'err');
   const saved = wallet ? getPin(wallet.wallet_id) : null;
-  if (!saved) return alert('PIN не установлен');
-  if (saved !== p1) return alert('Неверный PIN');
+  if (!saved) return showToast('PIN не установлен', 'err');
+  if (saved !== p1) return showToast('Неверный PIN', 'err');
   const cb = pinCallback;
   closePinModal();
   if (typeof cb === 'function') cb();
@@ -252,7 +269,14 @@ async function loadMarket() {
   ]);
 
   if (prices && prices.length) {
-    prices.forEach(p => { local.prices[p.asset] = Number(p.price); });
+    prices.forEach(p => {
+      const old = local.prices[p.asset];
+      const val = Number(p.price);
+      if (old !== undefined && Math.abs(val - old) > 1e-12) {
+        prevPrices[p.asset] = val > old ? 'up' : 'down';
+      }
+      local.prices[p.asset] = val;
+    });
   }
 
   if (hist && hist.length) {
@@ -281,6 +305,7 @@ async function loadMarket() {
     }));
   }
 
+  marketLoadedOnce = true;
   saveLocal();
   renderCatalog();
   if (currentChartAsset) { renderChart(); updateTradeInfo(); }
@@ -303,12 +328,20 @@ function renderCatalog() {
     `Свободно: ${fmtPrice(free)} · В активах: ${fmtPrice(inAssets)}`;
   document.getElementById('walletIdInline').textContent = wallet ? wallet.wallet_id : '—';
 
+  if (!marketLoadedOnce) {
+    list.innerHTML = Array(5).fill('<div class="skeleton skeleton-row"></div>').join('');
+    const feedEl = document.getElementById('tradeFeed');
+    if (feedEl) feedEl.innerHTML = Array(5).fill('<div class="skeleton skeleton-feed"></div>').join('');
+    return;
+  }
+
   list.innerHTML = '';
   ASSETS.forEach(a => {
     const price = local.prices[a.id] || a.startPrice;
     const changePct = local.changeHour[a.id] || 0;
     const cls = changePct >= 0 ? 'up' : 'down';
     const sign = changePct >= 0 ? '+' : '';
+    const pulse = prevPrices[a.id] === 'up' ? 'price-pulse-up' : prevPrices[a.id] === 'down' ? 'price-pulse-down' : '';
 
     const row = document.createElement('div');
     row.className = 'asset-row';
@@ -319,13 +352,14 @@ function renderCatalog() {
         <div class="asset-ticker">${a.ticker}</div>
       </div>
       <div class="asset-price-block">
-        <div class="asset-price">${fmtPrice(price)}</div>
+        <div class="asset-price ${pulse}">${fmtPrice(price)}</div>
         <div class="asset-change ${cls}">${sign}${changePct.toFixed(2)}%</div>
       </div>`;
     row.addEventListener('click', () => openChart(a.id));
     list.appendChild(row);
   });
   renderFeed();
+  prevPrices = {};
 }
 
 function renderFeed() {
@@ -579,10 +613,10 @@ async function buyAsset() {
   if (blockGuard()) return;
   const a = ASSETS.find(x => x.id === currentChartAsset); if (!a) return;
   const amt = parseFloat(document.getElementById('tradeAmount').value) || 0;
-  if (amt <= 0) return alert('Введите количество');
+  if (amt <= 0) return showToast('Введите количество', 'err');
   const price = local.prices[a.id] || a.startPrice;
   const cost = amt * price * (1 + FEE);
-  if (Number(wallet.balance_usd) < cost) return alert('Недостаточно средств');
+  if (Number(wallet.balance_usd) < cost) return showToast('Недостаточно средств', 'err');
   wallet.balance_usd = Number(wallet.balance_usd) - cost;
   wallet.portfolio = wallet.portfolio || {};
   wallet.portfolio[a.id] = Number(wallet.portfolio[a.id] || 0) + amt;
@@ -590,7 +624,7 @@ async function buyAsset() {
   await addTransactionToDb({ asset: a.id, side: 'buy', amount: amt, price, total: cost });
   await addFeedTrade(a, 'buy', amt, price);
   updateTradeInfo(); renderCatalog(); renderProfile();
-  alert('Куплено ' + amt + ' ' + a.ticker);
+  showToast('Куплено ' + amt + ' ' + a.ticker, 'ok');
 }
 
 async function sellAsset() {
@@ -598,10 +632,10 @@ async function sellAsset() {
   if (blockGuard()) return;
   const a = ASSETS.find(x => x.id === currentChartAsset); if (!a) return;
   const amt = parseFloat(document.getElementById('tradeAmount').value) || 0;
-  if (amt <= 0) return alert('Введите количество');
+  if (amt <= 0) return showToast('Введите количество', 'err');
   wallet.portfolio = wallet.portfolio || {};
   const own = Number(wallet.portfolio[a.id] || 0);
-  if (amt > own) return alert('Недостаточно активов в портфеле');
+  if (amt > own) return showToast('Недостаточно активов в портфеле', 'err');
   const price = local.prices[a.id] || a.startPrice;
   const revenue = amt * price * (1 - FEE);
   const left = own - amt;
@@ -611,7 +645,7 @@ async function sellAsset() {
   await addTransactionToDb({ asset: a.id, side: 'sell', amount: amt, price, total: revenue });
   await addFeedTrade(a, 'sell', amt, price);
   updateTradeInfo(); renderCatalog(); renderProfile();
-  alert('Продано ' + amt + ' ' + a.ticker);
+  showToast('Продано ' + amt + ' ' + a.ticker, 'ok');
 }
 
 /* ---------- Переводы ---------- */
@@ -635,19 +669,19 @@ async function doTransfer() {
   const amount = parseFloat(document.getElementById('transferAmount').value);
   const info = document.getElementById('transferInfo');
 
-  if (!toQuery) return alert('Введите ID или логин получателя');
-  if (!(amount > 0)) return alert('Введите сумму больше 0');
+  if (!toQuery) return showToast('Введите ID или логин получателя', 'err');
+  if (!(amount > 0)) return showToast('Введите сумму больше 0', 'err');
 
   requirePin('Подтвердите перевод PIN-кодом', async () => {
     const recipient = await findWalletByQuery(toQuery);
-    if (!recipient) return alert('Получатель не найден');
-    if (recipient.wallet_id === wallet.wallet_id) return alert('Нельзя перевести самому себе');
-    if (recipient.blocked) return alert('Кошелёк получателя заблокирован');
+    if (!recipient) return showToast('Получатель не найден', 'err');
+    if (recipient.wallet_id === wallet.wallet_id) return showToast('Нельзя перевести самому себе', 'err');
+    if (recipient.blocked) return showToast('Кошелёк получателя заблокирован', 'err');
 
     const fee = amount * TRANSFER_FEE;
     const totalDebit = amount + fee;
     if (Number(wallet.balance_usd) < totalDebit) {
-      return alert(`Недостаточно средств. Нужно ${fmtPrice(totalDebit)} (включая комиссию 1%)`);
+      return showToast(`Недостаточно средств. Нужно ${fmtPrice(totalDebit)} (включая 1%)`, 'err');
     }
 
     wallet.balance_usd = Number(wallet.balance_usd) - totalDebit;
@@ -661,7 +695,7 @@ async function doTransfer() {
     if (rErr) {
       wallet.balance_usd = Number(wallet.balance_usd) + totalDebit;
       await saveWalletToDb();
-      return alert('Ошибка перевода: ' + rErr.message);
+      return showToast('Ошибка перевода: ' + rErr.message, 'err');
     }
 
     const { error: tErr } = await sb.from('transfers').insert({
@@ -676,7 +710,7 @@ async function doTransfer() {
     document.getElementById('transferAmount').value = '';
     info.textContent = `Переведено ${fmtPrice(amount)} (комиссия ${fmtPrice(fee)}) → ${recipient.login} (${recipient.wallet_id})`;
     renderCatalog(); renderProfile();
-    alert('Перевод выполнен');
+    showToast('Перевод выполнен', 'ok');
   });
 }
 
@@ -789,15 +823,15 @@ async function registerWallet() {
   const pass = document.getElementById('regPass').value;
   const pass2 = document.getElementById('regPass2').value;
 
-  if (!email.includes('@')) return alert('Введите корректный email');
-  if (pass.length < 6) return alert('Пароль минимум 6 символов');
-  if (pass !== pass2) return alert('Пароли не совпадают');
+  if (!email.includes('@')) return showToast('Введите корректный email', 'err');
+  if (pass.length < 6) return showToast('Пароль минимум 6 символов', 'err');
+  if (pass !== pass2) return showToast('Пароли не совпадают', 'err');
 
   const { data, error } = await sb.auth.signUp({ email, password: pass });
-  if (error) return alert('Ошибка регистрации: ' + error.message);
+  if (error) return showToast('Ошибка регистрации: ' + error.message, 'err');
 
   if (data && data.user && data.user.identities && data.user.identities.length === 0) {
-    return alert('Этот email уже зарегистрирован');
+    return showToast('Этот email уже зарегистрирован', 'err');
   }
 
   closeModal('modalRegister');
@@ -813,9 +847,9 @@ async function loginWallet() {
   const { error } = await sb.auth.signInWithPassword({ email, password: pass });
   if (error) {
     if (error.message.toLowerCase().includes('email not confirmed')) {
-      return alert('Почта не подтверждена. Проверьте письмо и перейдите по ссылке.');
+      return showToast('Почта не подтверждена. Проверьте письмо.', 'err');
     }
-    return alert('Неверный email или пароль');
+    return showToast('Неверный email или пароль', 'err');
   }
   await ensureWalletForCurrentUser(email);
   closeModal('modalLogin');
@@ -875,14 +909,14 @@ function maybeOpenTgModal() {
 async function claimTgBonus() {
   if (!wallet) { closeModal('modalTg'); openModal('modalLogin'); return; }
   if (blockGuard()) { closeModal('modalTg'); return; }
-  if (wallet.tg_claimed) return alert('Бонус уже получен');
+  if (wallet.tg_claimed) return showToast('Бонус уже получен', 'err');
   wallet.portfolio = wallet.portfolio || {};
   wallet.portfolio.hapls = Number(wallet.portfolio.hapls || 0) + 25;
   wallet.tg_claimed = true;
   await saveWalletToDb();
   closeModal('modalTg');
   renderCatalog(); renderProfile(); renderSettings();
-  alert('Начислено 25 HAPL на портфель');
+  showToast('Начислено 25 HAPL на портфель', 'ok');
 }
 
 /* ---------- Смена логина / пароля ---------- */
@@ -892,10 +926,10 @@ async function changeLogin() {
   const newLogin = prompt('Новый логин:');
   if (!newLogin || newLogin.length < 3) return;
   const { data: existing } = await sb.from('wallets').select('login').eq('login', newLogin).maybeSingle();
-  if (existing) return alert('Логин занят');
+  if (existing) return showToast('Логин занят', 'err');
   wallet.login = newLogin;
   await saveWalletToDb();
-  alert('Логин изменён');
+  showToast('Логин изменён', 'ok');
   renderProfile(); renderSettings();
 }
 
@@ -905,8 +939,8 @@ async function changePass() {
   const newPass = prompt('Новый пароль (мин 6):');
   if (!newPass || newPass.length < 6) return;
   const { error } = await sb.auth.updateUser({ password: newPass });
-  if (error) return alert('Ошибка: ' + error.message);
-  alert('Пароль изменён');
+  if (error) return showToast('Ошибка: ' + error.message, 'err');
+  showToast('Пароль изменён', 'ok');
 }
 
 /* ---------- Админ-панель ---------- */
@@ -923,7 +957,7 @@ function tryAdminEnter() {
     return;
   }
   const key = document.getElementById('adminKeyInput').value;
-  if (key !== ADMIN_KEY) return alert('Неверный ключ');
+  if (key !== ADMIN_KEY) return showToast('Неверный ключ', 'err');
   unlockAdmin();
   document.getElementById('adminKeyInput').value = '';
   renderSettings();
@@ -947,9 +981,9 @@ async function updateAdminWalletInfo() {
 
 async function adminOperation(isGrant) {
   const w = admFoundWallet;
-  if (!w) return alert('Кошелёк не найден');
+  if (!w) return showToast('Кошелёк не найден', 'err');
   const amt = parseFloat(document.getElementById('admAmount').value);
-  if (!(amt > 0)) return alert('Введите количество больше 0');
+  if (!(amt > 0)) return showToast('Введите количество больше 0', 'err');
 
   let portfolio = w.portfolio || {};
   let balance = Number(w.balance_usd || 0);
@@ -960,7 +994,7 @@ async function adminOperation(isGrant) {
     if (isGrant) {
       portfolio[a.id] = own + amt;
     } else {
-      if (amt > own) return alert('У кошелька меньше ' + a.ticker + ', чем вы хотите списать');
+      if (amt > own) return showToast('У кошелька меньше ' + a.ticker, 'err');
       const left = own - amt;
       if (left <= 0) delete portfolio[a.id]; else portfolio[a.id] = left;
     }
@@ -968,7 +1002,7 @@ async function adminOperation(isGrant) {
   } else {
     if (isGrant) balance += amt;
     else {
-      if (amt > balance) return alert('У кошелька меньше свободных средств');
+      if (amt > balance) return showToast('У кошелька меньше свободных средств', 'err');
       balance -= amt;
     }
     pushAdminLog(`${isGrant ? 'Выдано' : 'Списано'} ${amt} USD → ${w.login} (${w.wallet_id})`);
@@ -978,7 +1012,7 @@ async function adminOperation(isGrant) {
     .from('wallets')
     .update({ portfolio, balance_usd: balance })
     .eq('wallet_id', w.wallet_id);
-  if (error) return alert('Ошибка: ' + error.message);
+  if (error) return showToast('Ошибка: ' + error.message, 'err');
 
   if (wallet && wallet.wallet_id === w.wallet_id) {
     wallet.portfolio = portfolio;
@@ -989,24 +1023,24 @@ async function adminOperation(isGrant) {
   await updateAdminWalletInfo();
   renderAdminLog();
   renderCatalog(); renderProfile();
-  alert(isGrant ? 'Выдано' : 'Списано');
+  showToast(isGrant ? 'Выдано' : 'Списано', 'ok');
 }
 
 async function adminSetBlocked(blocked) {
   const w = admFoundWallet;
-  if (!w) return alert('Кошелёк не найден');
+  if (!w) return showToast('Кошелёк не найден', 'err');
   const { error } = await sb
     .from('wallets')
     .update({ blocked })
     .eq('wallet_id', w.wallet_id);
-  if (error) return alert('Ошибка: ' + error.message);
+  if (error) return showToast('Ошибка: ' + error.message, 'err');
   w.blocked = blocked;
   if (wallet && wallet.wallet_id === w.wallet_id) wallet.blocked = blocked;
   await updateAdminWalletInfo();
   pushAdminLog(`${blocked ? 'Заблокирован' : 'Разблокирован'} ${w.login} (${w.wallet_id})`);
   renderAdminLog();
   renderProfile(); renderSettings();
-  alert(blocked ? 'Кошелёк заблокирован' : 'Кошелёк разблокирован');
+  showToast(blocked ? 'Кошелёк заблокирован' : 'Кошелёк разблокирован', 'ok');
 }
 
 function pushAdminLog(text) {
@@ -1083,6 +1117,7 @@ async function fetchRates() {
 /* ---------- Старт ---------- */
 async function init() {
   applyTheme();
+  renderCatalog(); // показать скелетоны сразу
   await fetchRates();
   await restoreSession();
   if (isAdminUnlocked()) { local.adminUnlocked = true; saveLocal(); }
@@ -1130,7 +1165,7 @@ async function init() {
     await sb.auth.signOut();
     wallet = null;
     renderCatalog(); renderProfile(); renderSettings();
-    alert('Вы вышли из кошелька');
+    showToast('Вы вышли из кошелька', 'ok');
   });
   document.getElementById('changeLoginBtn').addEventListener('click', changeLogin);
   document.getElementById('changePassBtn').addEventListener('click', changePass);
@@ -1142,11 +1177,11 @@ async function init() {
   });
   document.getElementById('clearPinBtn').addEventListener('click', () => {
     if (!wallet) return openModal('modalLogin');
-    if (!getPin(wallet.wallet_id)) return alert('PIN не установлен');
+    if (!getPin(wallet.wallet_id)) return showToast('PIN не установлен', 'err');
     if (!confirm('Снять PIN?')) return;
     clearPinStorage(wallet.wallet_id);
     renderSettings();
-    alert('PIN снят');
+    showToast('PIN снят', 'ok');
   });
   document.getElementById('tgBonusBtn').addEventListener('click', () => {
     if (!wallet) return openModal('modalLogin');
@@ -1155,7 +1190,7 @@ async function init() {
   });
   document.getElementById('supportSend').addEventListener('click', () => {
     const msg = document.getElementById('supportMsg').value.trim();
-    if (!msg) return alert('Введите сообщение');
+    if (!msg) return showToast('Введите сообщение', 'err');
     window.location.href = `mailto:${SUPPORT_EMAIL}?subject=Haplev%20Support&body=${encodeURIComponent(msg)}`;
     document.getElementById('supportMsg').value = '';
   });
