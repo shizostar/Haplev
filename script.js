@@ -1,5 +1,5 @@
 /* =========================================================
-   HAPLEV — ядро v13 (5 активов, SVG-иконки, PIN, переводы, лента)
+   HAPLEV — ядро v14 (иконки по референсам, 5 активов, PIN, переводы)
    ========================================================= */
 
 const SUPABASE_URL = 'https://pgprtjkcxqdhxcnnspcy.supabase.co';
@@ -12,7 +12,7 @@ const ADMIN_KEY = '!\\¡H4P13V¡/!';
 const ADMIN_FLAG_KEY = 'haplev_admin_unlocked';
 
 const ASSETS = [
-  { id: 'hapls', name: 'Hapls', ticker: 'HAPL', color: '#f5c542', startPrice: 10 },
+  { id: 'hapls', name: 'Hapls', ticker: 'HAPL', color: '#ef4444', startPrice: 10 },
   { id: 'twads', name: 'Twads', ticker: 'TWAD', color: '#a855f7', startPrice: 0.0012 },
   { id: 'blues', name: 'Blues', ticker: 'BLS',  color: '#2563eb', startPrice: 0.0244 },
   { id: 'nexa',  name: 'Nexa',  ticker: 'NEXA', color: '#a855f7', startPrice: 2.0 },
@@ -33,7 +33,7 @@ const FEE = 0.05;
 const TRANSFER_FEE = 0.01;
 
 /* ---------- Локальное состояние ---------- */
-const LOCAL_KEY = 'haplev_local_v13';
+const LOCAL_KEY = 'haplev_local_v14';
 function defaultLocal() {
   return {
     theme: 'dark',
@@ -179,8 +179,13 @@ function iconDataUrl(a) {
   let svg = '';
   if (a.id === 'hapls') {
     svg = `<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80" viewBox="0 0 80 80">
-      <polygon points="40,6 70,23 70,57 40,74 10,57 10,23" fill="#ef4444"/>
-      <polygon points="40,14 63,27 63,53 40,66 17,53 17,27" fill="#f5c542"/>
+      <defs>
+        <filter id="hglow" x="-20%" y="-20%" width="140%" height="140%">
+          <feDropShadow dx="0" dy="0" stdDeviation="2.5" flood-color="#ef4444" flood-opacity="0.45"/>
+        </filter>
+      </defs>
+      <polygon points="40,4 72,22 72,58 40,76 8,58 8,22" fill="#ef4444" stroke="#ef4444" stroke-width="4" stroke-linejoin="round" filter="url(#hglow)"/>
+      <polygon points="40,17 59,28 59,52 40,63 21,52 21,28" fill="#facc15" stroke="#facc15" stroke-width="3" stroke-linejoin="round"/>
     </svg>`;
   } else if (a.id === 'twads') {
     svg = `<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80" viewBox="0 0 80 80">
@@ -195,26 +200,37 @@ function iconDataUrl(a) {
     </svg>`;
   } else if (a.id === 'blues') {
     svg = `<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80" viewBox="0 0 80 80">
-      <circle cx="40" cy="40" r="32" fill="#2563eb"/>
-      <circle cx="20" cy="20" r="6" fill="#60a5fa"/>
-      <circle cx="60" cy="60" r="5" fill="#60a5fa"/>
-      <text x="50%" y="55%" font-family="Arial" font-size="20" font-weight="bold" fill="#fff" text-anchor="middle" dominant-baseline="middle">BLS</text>
+      <defs>
+        <linearGradient id="bl" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#2563eb"/>
+          <stop offset="100%" stop-color="#1d4ed8"/>
+        </linearGradient>
+      </defs>
+      <circle cx="40" cy="40" r="34" fill="url(#bl)"/>
+      <circle cx="40" cy="40" r="30" fill="none" stroke="#93c5fd" stroke-width="2.5" opacity="0.85"/>
+      <text x="50%" y="54%" font-family="Arial, sans-serif" font-size="24" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">BLS</text>
     </svg>`;
   } else if (a.id === 'nexa') {
     svg = `<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80" viewBox="0 0 80 80">
-      <polygon points="40,6 74,40 40,74 6,40" fill="#a855f7"/>
-      <polygon points="40,18 62,40 40,62 18,40" fill="#c084fc" opacity="0.7"/>
+      <defs>
+        <linearGradient id="nx" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="#c084fc"/>
+          <stop offset="100%" stop-color="#7e22ce"/>
+        </linearGradient>
+        <filter id="nglow" x="-20%" y="-20%" width="140%" height="140%">
+          <feDropShadow dx="0" dy="0" stdDeviation="2.5" flood-color="#a855f7" flood-opacity="0.5"/>
+        </filter>
+      </defs>
+      <polygon points="40,8 66,30 54,68 26,68 14,30" fill="url(#nx)" stroke="#7e22ce" stroke-width="2" stroke-linejoin="round" filter="url(#nglow)"/>
+      <path d="M14 30 L40 40 L66 30 M40 8 L40 40 L26 68 M40 40 L54 68 M24 30 L34 40 M56 30 L46 40" fill="none" stroke="#e9d5ff" stroke-width="1.4" opacity="0.85"/>
     </svg>`;
   } else if (a.id === 'wego') {
     svg = `<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80" viewBox="0 0 80 80">
-      <ellipse cx="40" cy="40" rx="34" ry="26" fill="#111827"/>
-      <g fill="#fff">
-        <path d="M22 34 h36 l6 10 h-48 z"/>
-        <ellipse cx="40" cy="26" rx="16" ry="10"/>
-        <rect x="26" y="30" width="28" height="4" rx="2"/>
-        <circle cx="33" cy="38" r="4" fill="#111827"/>
-        <circle cx="47" cy="38" r="4" fill="#111827"/>
-      </g>
+      <ellipse cx="40" cy="40" rx="28" ry="36" fill="#0b0e13"/>
+      <path d="M40 20 C30 20 26 28 26 34 L26 48 C26 58 33 64 40 64 C47 64 54 58 54 48 L54 34 C54 28 50 20 40 20 Z" fill="#fff"/>
+      <ellipse cx="33" cy="41" rx="4" ry="2.4" fill="#0b0e13"/>
+      <ellipse cx="47" cy="41" rx="4" ry="2.4" fill="#0b0e13"/>
+      <path d="M35 51 Q40 55 45 51 Q40 53 35 51 Z" fill="#0b0e13"/>
     </svg>`;
   } else {
     svg = `<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><rect width="80" height="80" rx="20" fill="${a.color}"/><text x="50%" y="55%" font-family="Arial" font-size="34" font-weight="bold" fill="#fff" text-anchor="middle" dominant-baseline="middle">${a.ticker[0]}</text></svg>`;
@@ -320,7 +336,7 @@ function renderFeed() {
     const sideCls = tr.side === 'buy' ? 'side-buy' : 'side-sell';
     const sideTxt = tr.side === 'buy' ? 'Покупка' : 'Продажа';
     const time = new Date(tr.t).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-    const mark = tr.isUser ? '<span class="user-mark"> · </span>' : '';
+    const mark = tr.isUser ? ' <span class="user-mark">·</span>' : '';
     const item = document.createElement('div');
     item.className = 'trade-item';
     item.innerHTML = `<span><span class="${sideCls}">${sideTxt}</span> ${tr.amount} ${tr.ticker}${mark}</span><span class="t-time">${time}</span>`;
