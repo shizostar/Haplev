@@ -118,6 +118,8 @@
       <div class="wallet-actions">
         <button id="changeLoginBtn" class="btn">Сменить логин</button>
         <button id="changePassBtn" class="btn">Сменить пароль</button>
+        <button id="setPinBtn" class="btn">Установить PIN</button>
+        <button id="clearPinBtn" class="btn danger">Снять PIN</button>
       </div>
     </div>
 
@@ -193,6 +195,8 @@
           <button data-asset="hapls" class="active">Hapls</button>
           <button data-asset="twads">Twads</button>
           <button data-asset="blues">Blues</button>
+          <button data-asset="nexa">Nexa</button>
+          <button data-asset="wego">Wego</button>
         </div>
       </div>
     </div>
@@ -274,6 +278,17 @@
     <a href="https://t.me/+2N6gpaAfaPVhYzhi" target="_blank" rel="noopener" class="btn accent" id="tgLink">Открыть канал</a>
     <button id="tgClaimed" class="btn">Я подписался</button>
     <button id="tgLater" class="btn link">Позже</button>
+  </div>
+</div>
+
+<!-- МОДАЛКА: PIN -->
+<div id="modalPin" class="modal">
+  <div class="modal-box">
+    <h3 id="pinTitle">Введите PIN</h3>
+    <input id="pinInput" class="modal-input" type="password" inputmode="numeric" maxlength="8" placeholder="PIN (4–8 цифр)" autocomplete="off">
+    <input id="pinInput2" class="modal-input" type="password" inputmode="numeric" maxlength="8" placeholder="Повторите PIN" autocomplete="off" style="display:none;">
+    <button id="pinSubmit" class="btn accent">Подтвердить</button>
+    <button id="pinCancel" class="btn link">Отмена</button>
   </div>
 </div>
 
