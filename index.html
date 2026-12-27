@@ -104,6 +104,16 @@
     </div>
 
     <div class="settings-group">
+      <div class="settings-label">Переводы</div>
+      <div class="support-form">
+        <input id="transferTo" class="modal-input" placeholder="ID или логин получателя" autocomplete="off">
+        <input id="transferAmount" class="modal-input" type="number" inputmode="decimal" min="0" placeholder="Сумма (USD)">
+        <button id="transferBtn" class="btn accent">Перевести</button>
+        <div id="transferInfo" class="adm-info"></div>
+      </div>
+    </div>
+
+    <div class="settings-group">
       <div class="settings-label">Безопасность</div>
       <div class="wallet-actions">
         <button id="changeLoginBtn" class="btn">Сменить логин</button>
@@ -151,6 +161,9 @@
 
     <h2 class="section-title">История сделок</h2>
     <div id="history" class="history"></div>
+
+    <h2 class="section-title">История переводов</h2>
+    <div id="transferHistory" class="history"></div>
   </section>
 
   <!-- АДМИН-ПАНЕЛЬ -->
