@@ -1,5 +1,5 @@
 /* =========================================================
-   HAPLEV — ядро v11 (живые проценты, крупные свечи)
+   HAPLEV — ядро v12 (переводы 1%, графики с осями и объёмами)
    ========================================================= */
 
 const SUPABASE_URL = 'https://pgprtjkcxqdhxcnnspcy.supabase.co';
@@ -19,18 +19,19 @@ const ASSETS = [
 
 const PERIOD_MS = { hour: 3600e3, day: 86400e3, week: 7*86400e3, month: 30*86400e3, year: 365*86400e3 };
 const CANDLE_MS = {
-  hour:  5 * 60e3,        // 5 минут
-  day:   60 * 60e3,       // 1 час
-  week:  6 * 3600e3,      // 6 часов
-  month: 24 * 3600e3,     // 1 день
-  year:  7 * 24 * 3600e3  // 1 неделя
+  hour:  5 * 60e3,
+  day:   60 * 60e3,
+  week:  6 * 3600e3,
+  month: 24 * 3600e3,
+  year:  7 * 24 * 3600e3
 };
 const FEED_MAX = 40;
 const REFRESH_MS = 15000;
 const FEE = 0.05;
+const TRANSFER_FEE = 0.01;
 
 /* ---------- Локальное состояние ---------- */
-const LOCAL_KEY = 'haplev_local_v11';
+const LOCAL_KEY = 'haplev_local_v12';
 function defaultLocal() {
   return {
     theme: 'dark',
@@ -105,7 +106,7 @@ function totalBalanceUsd(w) {
   return Number(w.balance_usd || 0) + portfolioValueUsd(w);
 }
 
-/* ---------- Рынок: опрос Supabase ---------- */
+/* ---------- Рынок ---------- */
 async function loadMarket() {
   const hourAgo = new Date(Date.now() - PERIOD_MS.hour).toISOString();
 
@@ -122,7 +123,6 @@ async function loadMarket() {
     prices.forEach(p => { local.prices[p.asset] = Number(p.price); });
   }
 
-  // Считаем изменение за час по market_history
   if (hist && hist.length) {
     const firstByAsset = {};
     hist.forEach(h => {
@@ -235,16 +235,16 @@ async function renderChart() {
   const from = new Date(Date.now() - PERIOD_MS[currentPeriod]).toISOString();
   const { data: hist } = await sb
     .from('market_history')
-    .select('price, created_at')
+    .select('price, volume, created_at')
     .eq('asset', a.id)
     .gte('created_at', from)
     .order('created_at', { ascending: true });
 
-  let pts = (hist || []).map(h => ({ t: new Date(h.created_at).getTime(), p: Number(h.price) }));
-  if (pts.length < 2) pts = [{ t: Date.now() - 60000, p: price }, { t: Date.now(), p: price }];
+  let pts = (hist || []).map(h => ({ t: new Date(h.created_at).getTime(), p: Number(h.price), v: Number(h.volume || 0) }));
+  if (pts.length < 2) pts = [{ t: Date.now() - 60000, p: price, v: 0 }, { t: Date.now(), p: price, v: 0 }];
 
   const candles = buildCandles(pts, CANDLE_MS[currentPeriod]);
-  drawCandles(candles);
+  drawCandles(candles, currentPeriod);
 }
 
 function iconDataUrl(a) {
@@ -259,18 +259,26 @@ function buildCandles(pts, intervalMs) {
     const bucket = Math.floor(pt.t / intervalMs) * intervalMs;
     if (!cur || cur.t !== bucket) {
       if (cur) candles.push(cur);
-      cur = { t: bucket, o: pt.p, h: pt.p, l: pt.p, c: pt.p };
+      cur = { t: bucket, o: pt.p, h: pt.p, l: pt.p, c: pt.p, v: pt.v || 0 };
     } else {
       cur.h = Math.max(cur.h, pt.p);
       cur.l = Math.min(cur.l, pt.p);
       cur.c = pt.p;
+      cur.v += (pt.v || 0);
     }
   });
   if (cur) candles.push(cur);
   return candles;
 }
 
-function drawCandles(candles) {
+function formatAxisTime(ts, period) {
+  const d = new Date(ts);
+  if (period === 'hour' || period === 'day') return d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+  if (period === 'week' || period === 'month') return d.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' });
+  return d.toLocaleDateString('ru-RU', { month: 'short', year: '2-digit' });
+}
+
+function drawCandles(candles, period) {
   const canvas = document.getElementById('chartCanvas');
   const dpr = window.devicePixelRatio || 1;
   const rect = canvas.getBoundingClientRect();
@@ -280,9 +288,10 @@ function drawCandles(candles) {
   ctx.scale(dpr, dpr);
 
   const W = rect.width, H = rect.height;
-  const padL = 10, padR = 10, padT = 14, padB = 18;
-  const innerW = W - padL - padR;
-  const innerH = H - padT - padB;
+  const padL = 46, padR = 10, padT = 10, padB = 30;
+  const priceH = Math.round((H - padT - padB) * 0.75);
+  const volTop = padT + priceH + 8;
+  const volH = H - padB - volTop;
 
   ctx.clearRect(0, 0, W, H);
 
@@ -295,25 +304,47 @@ function drawCandles(candles) {
   const min = Math.min(...allPrices);
   const max = Math.max(...allPrices);
   const range = (max - min) || 1;
+  const maxVol = Math.max(...candles.map(c => c.v), 1);
 
+  const innerW = W - padL - padR;
   const x = i => padL + (i + 0.5) * (innerW / candles.length);
-  const y = p => padT + (1 - (p - min) / range) * innerH;
+  const y = p => padT + (1 - (p - min) / range) * priceH;
 
-  ctx.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue('--border').trim() || '#222b37';
+  const borderColor = getComputedStyle(document.documentElement).getPropertyValue('--border').trim() || '#222b37';
+  const textColor = getComputedStyle(document.documentElement).getPropertyValue('--text-muted').trim() || '#7d8899';
+
+  /* сетка по цене + подписи слева */
+  ctx.strokeStyle = borderColor;
+  ctx.fillStyle = textColor;
+  ctx.font = '10px -apple-system, Arial';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
   ctx.globalAlpha = 0.55;
-  ctx.lineWidth = 1;
   const gridLines = 4;
   for (let i = 0; i <= gridLines; i++) {
-    const gy = padT + (innerH * i / gridLines);
+    const frac = i / gridLines;
+    const gy = padT + frac * priceH;
     ctx.beginPath();
     ctx.moveTo(padL, gy);
     ctx.lineTo(W - padR, gy);
     ctx.stroke();
+    const priceVal = max - frac * range;
+    ctx.fillText(fmtPrice(priceVal), padL - 6, gy);
   }
   ctx.globalAlpha = 1;
 
-  const candleW = Math.max(3, Math.min(12, (innerW / candles.length) * 0.62));
+  /* ось времени */
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  const ticks = Math.min(5, candles.length);
+  for (let i = 0; i < ticks; i++) {
+    const idx = ticks === 1 ? 0 : Math.round((candles.length - 1) * (i / (ticks - 1)));
+    const c = candles[idx];
+    ctx.fillText(formatAxisTime(c.t, period), x(idx), H - padB + 6);
+  }
 
+  /* свечи */
+  const candleW = Math.max(3, Math.min(12, (innerW / candles.length) * 0.62));
   candles.forEach((c, i) => {
     const cx = x(i);
     const up = c.c >= c.o;
@@ -334,6 +365,17 @@ function drawCandles(candles) {
     ctx.fillRect(cx - candleW / 2, top, candleW, bodyH);
   });
 
+  /* объёмы */
+  const volBarW = Math.max(2, Math.min(10, (innerW / candles.length) * 0.55));
+  candles.forEach((c, i) => {
+    const cx = x(i);
+    const up = c.c >= c.o;
+    ctx.fillStyle = up ? 'rgba(31,191,107,0.55)' : 'rgba(229,72,77,0.55)';
+    const h = (c.v / maxVol) * volH;
+    ctx.fillRect(cx - volBarW / 2, volTop + (volH - h), volBarW, h);
+  });
+
+  /* последняя цена */
   const last = candles[candles.length - 1];
   const lastColor = last.c >= last.o ? '#1fbf6b' : '#e5484d';
   const ly = y(last.c);
@@ -434,6 +476,103 @@ async function sellAsset() {
   alert('Продано ' + amt + ' ' + a.ticker);
 }
 
+/* ---------- Переводы ---------- */
+async function findWalletByQuery(q) {
+  if (!q) return null;
+  const query = q.trim();
+  const { data, error } = await sb
+    .from('wallets')
+    .select('*')
+    .or(`login.eq.${query},wallet_id.eq.${query}`)
+    .maybeSingle();
+  if (error) { console.error(error); return null; }
+  return data || null;
+}
+
+async function doTransfer() {
+  if (!wallet) return openModal('modalLogin');
+  if (blockGuard()) return;
+
+  const toQuery = document.getElementById('transferTo').value.trim();
+  const amount = parseFloat(document.getElementById('transferAmount').value);
+  const info = document.getElementById('transferInfo');
+
+  if (!toQuery) return alert('Введите ID или логин получателя');
+  if (!(amount > 0)) return alert('Введите сумму больше 0');
+
+  const recipient = await findWalletByQuery(toQuery);
+  if (!recipient) return alert('Получатель не найден');
+  if (recipient.wallet_id === wallet.wallet_id) return alert('Нельзя перевести самому себе');
+  if (recipient.blocked) return alert('Кошелёк получателя заблокирован');
+
+  const fee = amount * TRANSFER_FEE;
+  const totalDebit = amount + fee;
+  if (Number(wallet.balance_usd) < totalDebit) {
+    return alert(`Недостаточно средств. Нужно ${fmtPrice(totalDebit)} (включая комиссию 1%)`);
+  }
+
+  // Списываем у отправителя сумму + комиссию
+  wallet.balance_usd = Number(wallet.balance_usd) - totalDebit;
+  await saveWalletToDb();
+
+  // Начисляем получателю сумму (без комиссии)
+  const newBalance = Number(recipient.balance_usd || 0) + amount;
+  const { error: rErr } = await sb
+    .from('wallets')
+    .update({ balance_usd: newBalance })
+    .eq('wallet_id', recipient.wallet_id);
+  if (rErr) {
+    wallet.balance_usd = Number(wallet.balance_usd) + totalDebit;
+    await saveWalletToDb();
+    return alert('Ошибка перевода: ' + rErr.message);
+  }
+
+  // Запись в transfers
+  const { error: tErr } = await sb.from('transfers').insert({
+    from_wallet: wallet.wallet_id,
+    to_wallet: recipient.wallet_id,
+    amount,
+    fee
+  });
+  if (tErr) console.error('transfers insert error', tErr);
+
+  document.getElementById('transferTo').value = '';
+  document.getElementById('transferAmount').value = '';
+  info.textContent = `Переведено ${fmtPrice(amount)} (комиссия ${fmtPrice(fee)}) → ${recipient.login} (${recipient.wallet_id})`;
+  renderCatalog(); renderProfile();
+  alert('Перевод выполнен');
+}
+
+async function renderTransferHistory() {
+  const el = document.getElementById('transferHistory');
+  if (!el) return;
+  el.innerHTML = '';
+  if (!wallet) { el.innerHTML = '<p class="muted">Войдите в кошелёк</p>'; return; }
+
+  const { data, error } = await sb
+    .from('transfers')
+    .select('*')
+    .or(`from_wallet.eq.${wallet.wallet_id},to_wallet.eq.${wallet.wallet_id}`)
+    .order('created_at', { ascending: false })
+    .limit(30);
+
+  if (error || !data || !data.length) {
+    el.innerHTML = '<p class="muted">Переводов пока нет</p>';
+    return;
+  }
+
+  data.forEach(t => {
+    const outgoing = t.from_wallet === wallet.wallet_id;
+    const item = document.createElement('div');
+    item.className = 'history-item';
+    const cls = outgoing ? 'side-sell' : 'side-buy';
+    const label = outgoing ? 'Исходящий' : 'Входящий';
+    const other = outgoing ? t.to_wallet : t.from_wallet;
+    item.innerHTML = `<span><span class="${cls}">${label}</span> · ${other}</span><b>${fmtPrice(t.amount)}</b>`;
+    el.appendChild(item);
+  });
+}
+
 /* ---------- Профиль ---------- */
 async function renderProfile() {
   document.getElementById('profLogin').textContent = wallet ? wallet.login : '—';
@@ -485,6 +624,8 @@ async function renderProfile() {
   } else {
     hist.innerHTML = '<p class="muted">Сделок пока нет</p>';
   }
+
+  renderTransferHistory();
 }
 
 /* ---------- Настройки ---------- */
@@ -650,15 +791,7 @@ function tryAdminEnter() {
 }
 
 async function findWalletAdmin(query) {
-  if (!query) return null;
-  const q = query.trim();
-  const { data, error } = await sb
-    .from('wallets')
-    .select('*')
-    .or(`login.eq.${q},wallet_id.eq.${q}`)
-    .maybeSingle();
-  if (error) { console.error(error); return null; }
-  return data || null;
+  return findWalletByQuery(query);
 }
 
 async function updateAdminWalletInfo() {
@@ -872,6 +1005,9 @@ async function init() {
     window.location.href = `mailto:${SUPPORT_EMAIL}?subject=Haplev%20Support&body=${encodeURIComponent(msg)}`;
     document.getElementById('supportMsg').value = '';
   });
+
+  // Переводы
+  document.getElementById('transferBtn').addEventListener('click', doTransfer);
 
   // Админка
   document.getElementById('adminEnterBtn').addEventListener('click', tryAdminEnter);
