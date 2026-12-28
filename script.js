@@ -1,5 +1,5 @@
 /* =========================================================
-   HAPLEV — ядро v15 (UI: тосты, пульсация, скелетоны)
+   HAPLEV — ядро v16 (без Telegram-бонуса, Twads 0.0061)
    ========================================================= */
 
 const SUPABASE_URL = 'https://pgprtjkcxqdhxcnnspcy.supabase.co';
@@ -13,7 +13,7 @@ const ADMIN_FLAG_KEY = 'haplev_admin_unlocked';
 
 const ASSETS = [
   { id: 'hapls', name: 'Hapls', ticker: 'HAPL', color: '#ef4444', startPrice: 10 },
-  { id: 'twads', name: 'Twads', ticker: 'TWAD', color: '#a855f7', startPrice: 0.0012 },
+  { id: 'twads', name: 'Twads', ticker: 'TWAD', color: '#a855f7', startPrice: 0.0061 },
   { id: 'blues', name: 'Blues', ticker: 'BLS',  color: '#2563eb', startPrice: 0.0244 },
   { id: 'nexa',  name: 'Nexa',  ticker: 'NEXA', color: '#a855f7', startPrice: 2.0 },
   { id: 'wego',  name: 'Wego',  ticker: 'WEGO', color: '#111827', startPrice: 0.8 }
@@ -33,13 +33,13 @@ const FEE = 0.05;
 const TRANSFER_FEE = 0.01;
 
 /* ---------- Локальное состояние ---------- */
-const LOCAL_KEY = 'haplev_local_v15';
+const LOCAL_KEY = 'haplev_local_v16';
 function defaultLocal() {
   return {
     theme: 'dark',
     currency: 'USD',
     rates: { USD: 1, RUB: 92, EUR: 0.92 },
-    prices: { hapls: 10, twads: 0.0012, blues: 0.0244, nexa: 2.0, wego: 0.8 },
+    prices: { hapls: 10, twads: 0.0061, blues: 0.0244, nexa: 2.0, wego: 0.8 },
     changeHour: { hapls: 0, twads: 0, blues: 0, nexa: 0, wego: 0 },
     feed: [],
     adminUnlocked: false,
@@ -97,7 +97,7 @@ function blockGuard() {
   return false;
 }
 
-/* ---------- PIN (локально) ---------- */
+/* ---------- PIN ---------- */
 function pinKey(walletId) { return 'haplev_pin_' + walletId; }
 function getPin(walletId) {
   try { return localStorage.getItem(pinKey(walletId)); } catch (e) { return null; }
@@ -191,7 +191,7 @@ function totalBalanceUsd(w) {
   return Number(w.balance_usd || 0) + portfolioValueUsd(w);
 }
 
-/* ---------- SVG-иконки активов ---------- */
+/* ---------- SVG-иконки ---------- */
 function iconDataUrl(a) {
   let svg = '';
   if (a.id === 'hapls') {
@@ -576,8 +576,7 @@ async function saveWalletToDb() {
     .from('wallets')
     .update({
       balance_usd: wallet.balance_usd,
-      portfolio: wallet.portfolio,
-      tg_claimed: wallet.tg_claimed
+      portfolio: wallet.portfolio
     })
     .eq('wallet_id', wallet.wallet_id);
   if (error) console.error('Ошибка сохранения кошелька', error);
@@ -803,9 +802,6 @@ async function renderProfile() {
 function renderSettings() {
   document.querySelectorAll('#currencySeg button').forEach(b => b.classList.toggle('active', b.dataset.cur === local.currency));
   document.querySelectorAll('#themeSeg button').forEach(b => b.classList.toggle('active', b.dataset.theme === local.theme));
-  const tgBtn = document.getElementById('tgBonusBtn');
-  if (wallet && wallet.tg_claimed) { tgBtn.disabled = true; tgBtn.textContent = 'Бонус уже получен'; }
-  else { tgBtn.disabled = !wallet || isBlocked(); tgBtn.textContent = 'Подписаться и получить 25 HAPL'; }
   document.getElementById('adminEnterBtn').textContent = isAdminUnlocked() ? 'Открыть панель' : 'Войти в панель';
 
   const hasPinNow = wallet && getPin(wallet.wallet_id);
@@ -856,7 +852,6 @@ async function loginWallet() {
   document.getElementById('logLogin').value = '';
   document.getElementById('logPass').value = '';
   renderCatalog(); renderProfile(); renderSettings();
-  maybeOpenTgModal();
 }
 
 async function ensureWalletForCurrentUser(email) {
@@ -899,24 +894,6 @@ async function restoreSession() {
   const session = data && data.session;
   if (!session) { wallet = null; return; }
   await ensureWalletForCurrentUser((session.user && session.user.email) || '');
-}
-
-function maybeOpenTgModal() {
-  if (wallet && !wallet.tg_claimed && !wallet.blocked) openModal('modalTg');
-}
-
-/* ---------- Telegram-бонус ---------- */
-async function claimTgBonus() {
-  if (!wallet) { closeModal('modalTg'); openModal('modalLogin'); return; }
-  if (blockGuard()) { closeModal('modalTg'); return; }
-  if (wallet.tg_claimed) return showToast('Бонус уже получен', 'err');
-  wallet.portfolio = wallet.portfolio || {};
-  wallet.portfolio.hapls = Number(wallet.portfolio.hapls || 0) + 25;
-  wallet.tg_claimed = true;
-  await saveWalletToDb();
-  closeModal('modalTg');
-  renderCatalog(); renderProfile(); renderSettings();
-  showToast('Начислено 25 HAPL на портфель', 'ok');
 }
 
 /* ---------- Смена логина / пароля ---------- */
@@ -1117,7 +1094,7 @@ async function fetchRates() {
 /* ---------- Старт ---------- */
 async function init() {
   applyTheme();
-  renderCatalog(); // показать скелетоны сразу
+  renderCatalog();
   await fetchRates();
   await restoreSession();
   if (isAdminUnlocked()) { local.adminUnlocked = true; saveLocal(); }
@@ -1183,10 +1160,8 @@ async function init() {
     renderSettings();
     showToast('PIN снят', 'ok');
   });
-  document.getElementById('tgBonusBtn').addEventListener('click', () => {
-    if (!wallet) return openModal('modalLogin');
-    if (blockGuard()) return;
-    openModal('modalTg');
+  document.getElementById('tgChannelBtn').addEventListener('click', () => {
+    window.open(TG_LINK, '_blank');
   });
   document.getElementById('supportSend').addEventListener('click', () => {
     const msg = document.getElementById('supportMsg').value.trim();
@@ -1195,14 +1170,11 @@ async function init() {
     document.getElementById('supportMsg').value = '';
   });
 
-  // Переводы
   document.getElementById('transferBtn').addEventListener('click', doTransfer);
 
-  // PIN-модалка
   document.getElementById('pinSubmit').addEventListener('click', submitPinModal);
   document.getElementById('pinCancel').addEventListener('click', closePinModal);
 
-  // Админка
   document.getElementById('adminEnterBtn').addEventListener('click', tryAdminEnter);
   document.getElementById('admWalletInput').addEventListener('input', updateAdminWalletInfo);
   document.querySelectorAll('#admTypeSeg button').forEach(b => {
@@ -1221,13 +1193,6 @@ async function init() {
   document.getElementById('logSubmit').addEventListener('click', loginWallet);
   document.getElementById('logToRegister').addEventListener('click', () => { closeModal('modalLogin'); openModal('modalRegister'); });
   document.getElementById('checkEmailOk').addEventListener('click', () => closeModal('modalCheckEmail'));
-
-  document.getElementById('tgLink').href = TG_LINK;
-  document.getElementById('tgLink').addEventListener('click', () => {
-    window.open(TG_LINK, '_blank');
-  });
-  document.getElementById('tgClaimed').addEventListener('click', claimTgBonus);
-  document.getElementById('tgLater').addEventListener('click', () => closeModal('modalTg'));
 
   document.querySelectorAll('.modal').forEach(m => {
     m.addEventListener('click', e => { if (e.target === m) m.classList.remove('active'); });
