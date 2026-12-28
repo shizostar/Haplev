@@ -79,7 +79,7 @@
 
     <div class="seg" id="gameModeSeg">
       <button data-gmode="chipmunk" class="active">Chipmunk — угадай цену</button>
-      <button data-gmode="rocket">Поймай тренд</button>
+      <button data-gmode="rocket">Поймай пик/дно</button>
     </div>
 
     <!-- Chipmunk — угадай цену -->
@@ -106,14 +106,17 @@
       </div>
     </div>
 
-    <!-- Поймай тренд -->
+    <!-- Поймай пик/дно -->
     <div id="gameRocket" class="game-panel" style="display:none;">
       <div class="settings-group">
-        <div class="settings-label">Поймай момент</div>
+        <div class="settings-label">Поймай пик/дно</div>
         <canvas id="rocketCanvas" class="rocket-canvas"></canvas>
         <div class="game-buttons">
           <button id="rocketStartBtn" class="btn accent">Старт</button>
-          <button id="rocketActionBtn" class="trade-btn buy" disabled>Купить / Продать</button>
+        </div>
+        <div class="game-buttons">
+          <button id="rocketBuyBtn" class="trade-btn buy" disabled>Купить (дно)</button>
+          <button id="rocketSellBtn" class="trade-btn sell" disabled>Продать (пик)</button>
         </div>
         <div class="game-status" id="rocketStatus">Нажмите «Старт»</div>
         <div class="game-score">Счёт: <b id="rocketScore">0</b></div>
