@@ -1,5 +1,5 @@
 /* =========================================================
-   HAPLEV — ядро v17 (режимы: Chipmunk — угадай цену, Поймай тренд)
+   HAPLEV — ядро v18 (Chipmunk по реальной цене, Поймай пик/дно)
    ========================================================= */
 
 const SUPABASE_URL = 'https://pgprtjkcxqdhxcnnspcy.supabase.co';
@@ -33,7 +33,7 @@ const FEE = 0.05;
 const TRANSFER_FEE = 0.01;
 
 /* ---------- Локальное состояние ---------- */
-const LOCAL_KEY = 'haplev_local_v17';
+const LOCAL_KEY = 'haplev_local_v18';
 const GAMES_KEY = 'haplev_games_v1';
 
 function defaultLocal() {
@@ -60,7 +60,6 @@ function saveLocal() {
   try { localStorage.setItem(LOCAL_KEY, JSON.stringify(local)); } catch (e) {}
 }
 
-/* ---------- Игровое состояние ---------- */
 function defaultGames() {
   return { chipScore: 0, chipStreak: 0, rocketScore: 0 };
 }
@@ -1067,7 +1066,7 @@ function setAdmAsset(id) {
   document.querySelectorAll('#admAssetSeg button').forEach(b => b.classList.toggle('active', b.dataset.asset === id));
 }
 
-/* ---------- Игры: Chipmunk ---------- */
+/* ---------- Игры: Chipmunk (по реальной цене) ---------- */
 let chipAsset = 'hapls';
 let chipTimer = null;
 let chipStartPrice = null;
@@ -1086,13 +1085,20 @@ function updateChipScore() {
 function startChipGame(choice) {
   if (chipTimer) return;
   chipChoice = choice;
-  chipStartPrice = local.prices[chipAsset] || ASSETS.find(a => a.id === chipAsset).startPrice;
+  chipStartPrice = local.prices[chipAsset] || (ASSETS.find(a => a.id === chipAsset) || {}).startPrice;
   document.getElementById('chipStatus').textContent = 'Прогноз: ' + (choice === 'up' ? 'Вверх' : 'Вниз') + ' · Ждите результат...';
   document.getElementById('chipUpBtn').disabled = true;
   document.getElementById('chipDownBtn').disabled = true;
 
-  chipTimer = setTimeout(() => {
-    const endPrice = local.prices[chipAsset] || chipStartPrice;
+  chipTimer = setTimeout(async () => {
+    // Подтянуть свежую цену из БД
+    let endPrice = local.prices[chipAsset];
+    try {
+      const { data } = await sb.from('market_prices').select('price').eq('asset', chipAsset).maybeSingle();
+      if (data && data.price != null) endPrice = Number(data.price);
+    } catch (e) {}
+    if (endPrice == null) endPrice = chipStartPrice;
+
     const wentUp = endPrice > chipStartPrice;
     const correct = (chipChoice === 'up' && wentUp) || (chipChoice === 'down' && !wentUp);
     if (correct) {
@@ -1112,64 +1118,104 @@ function startChipGame(choice) {
   }, 10000);
 }
 
-/* ---------- Игры: Поймай тренд ---------- */
+/* ---------- Игры: Поймай пик/дно ---------- */
 let rocketRunning = false;
 let rocketAnim = null;
-let rocketPos = 0;
-let rocketDir = 1;
 let rocketPhase = 0;
+let rocketHistory = [];
+let rocketAction = null;
+
+function rocketPriceAt(phase) {
+  // Волна цены: комбинация двух синусов для «живого» графика
+  return Math.sin(phase) * 0.65 + Math.sin(phase * 2.3) * 0.35;
+}
 
 function startRocketGame() {
   const canvas = document.getElementById('rocketCanvas');
+  const dpr = window.devicePixelRatio || 1;
+  const W = canvas.clientWidth;
+  const H = canvas.clientHeight;
+  canvas.width = W * dpr;
+  canvas.height = H * dpr;
   const ctx = canvas.getContext('2d');
-  const W = canvas.width = canvas.clientWidth * (window.devicePixelRatio || 1);
-  const H = canvas.height = canvas.clientHeight * (window.devicePixelRatio || 1);
-  ctx.scale(window.devicePixelRatio || 1, window.devicePixelRatio || 1);
+  ctx.scale(dpr, dpr);
+
   rocketRunning = true;
-  rocketPos = 0;
   rocketPhase = 0;
+  rocketHistory = [];
+  rocketAction = null;
   document.getElementById('rocketActionBtn').disabled = false;
-  document.getElementById('rocketStatus').textContent = 'Нажмите в нужный момент';
+  document.getElementById('rocketStatus').textContent = 'Купить на дне, продать на пике';
 
-  const cw = canvas.width / (window.devicePixelRatio || 1);
-  const ch = canvas.height / (window.devicePixelRatio || 1);
-
-  const step = () => {
+  const draw = () => {
     if (!rocketRunning) return;
-    rocketPhase += 0.03;
-    const cx = 20 + (Math.sin(rocketPhase) * 0.5 + 0.5) * (cw - 40);
-    const cy = ch / 2 + Math.sin(rocketPhase * 2) * ch * 0.25;
+    rocketPhase += 0.025;
+    const val = rocketPriceAt(rocketPhase);
+    rocketHistory.push(val);
+    if (rocketHistory.length > 160) rocketHistory.shift();
 
-    ctx.clearRect(0, 0, cw, ch);
+    ctx.clearRect(0, 0, W, H);
+
+    // сетка
+    ctx.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue('--border').trim() || '#222b37';
+    ctx.globalAlpha = 0.4;
+    ctx.lineWidth = 1;
+    for (let i = 1; i < 4; i++) {
+      const y = (H / 4) * i;
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(W, y);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+
+    // линия цены
     ctx.beginPath();
-    ctx.arc(cx, cy, 8, 0, Math.PI * 2);
+    rocketHistory.forEach((v, i) => {
+      const x = (i / 160) * W;
+      const y = H / 2 - v * (H / 2 - 20);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.strokeStyle = '#4f8cff';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // точка на конце
+    const lastV = rocketHistory[rocketHistory.length - 1];
+    const lx = (rocketHistory.length / 160) * W;
+    const ly = H / 2 - lastV * (H / 2 - 20);
+    ctx.beginPath();
+    ctx.arc(lx, ly, 5, 0, Math.PI * 2);
     ctx.fillStyle = '#4f8cff';
     ctx.fill();
-    ctx.beginPath();
-    ctx.moveTo(cx, cy);
-    ctx.lineTo(cx - 6, cy - 10);
-    ctx.lineTo(cx + 6, cy - 10);
-    ctx.closePath();
-    ctx.fillStyle = '#e5484d';
-    ctx.fill();
 
-    rocketAnim = requestAnimationFrame(step);
+    rocketAnim = requestAnimationFrame(draw);
   };
-  step();
+  draw();
 }
 
-function rocketAction() {
+function rocketPress(kind) {
   if (!rocketRunning) return;
+  const val = rocketPriceAt(rocketPhase);
+  // val в диапазоне примерно [-1, 1]
+  let points = 0;
+  if (kind === 'buy') {
+    // чем ближе к минимуму (-1), тем больше очков
+    const dist = Math.abs(val + 1) / 2; // 0 — идеально на дне, 1 — на пике
+    points = dist < 0.12 ? 5 : dist < 0.3 ? 3 : dist < 0.5 ? 1 : 0;
+  } else {
+    const dist = Math.abs(1 - val) / 2;
+    points = dist < 0.12 ? 5 : dist < 0.3 ? 3 : dist < 0.5 ? 1 : 0;
+  }
+
   rocketRunning = false;
   cancelAnimationFrame(rocketAnim);
-  const canvas = document.getElementById('rocketCanvas');
-  const ctx = canvas.getContext('2d');
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
-  games.rocketScore += Math.floor(Math.random() * 5 + 1);
+  document.getElementById('rocketActionBtn').disabled = true;
+  games.rocketScore += points;
   saveGames();
   document.getElementById('rocketScore').textContent = games.rocketScore;
-  document.getElementById('rocketStatus').textContent = 'Поймано! Очки начислены';
-  document.getElementById('rocketActionBtn').disabled = true;
+  document.getElementById('rocketStatus').textContent =
+    points > 0 ? `Точное попадание! +${points}` : 'Мимо. Попробуйте ещё раз';
 }
 
 /* ---------- Навигация ---------- */
@@ -1299,7 +1345,6 @@ async function init() {
   document.getElementById('pinSubmit').addEventListener('click', submitPinModal);
   document.getElementById('pinCancel').addEventListener('click', closePinModal);
 
-  /* ---------- Игры ---------- */
   document.querySelectorAll('#gameModeSeg button').forEach(b => {
     b.addEventListener('click', () => {
       document.querySelectorAll('#gameModeSeg button').forEach(x => x.classList.remove('active'));
@@ -1307,6 +1352,12 @@ async function init() {
       const mode = b.dataset.gmode;
       document.getElementById('gameChipmunk').style.display = mode === 'chipmunk' ? '' : 'none';
       document.getElementById('gameRocket').style.display = mode === 'rocket' ? '' : 'none';
+      if (mode === 'rocket' && !rocketRunning) {
+        // сбросить канвас
+        const canvas = document.getElementById('rocketCanvas');
+        const ctx = canvas.getContext('2d');
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+      }
     });
   });
 
@@ -1316,7 +1367,12 @@ async function init() {
   document.getElementById('chipUpBtn').addEventListener('click', () => startChipGame('up'));
   document.getElementById('chipDownBtn').addEventListener('click', () => startChipGame('down'));
   document.getElementById('rocketStartBtn').addEventListener('click', () => { if (!rocketRunning) startRocketGame(); });
-  document.getElementById('rocketActionBtn').addEventListener('click', rocketAction);
+  document.getElementById('rocketActionBtn').addEventListener('click', () => {
+    // определить, какая кнопка нажата: используем data-атрибут? Проще — купить, если нажали на «Купить», продать, если на «Продать».
+    // В index.html кнопка одна — «Купить / Продать». Поэтому делаем toggle по текущему положению: если цена ближе к низу — купить, если к верху — продать.
+    const val = rocketPriceAt(rocketPhase);
+    if (val < 0) rocketPress('buy'); else rocketPress('sell');
+  });
 
   document.getElementById('adminEnterBtn').addEventListener('click', tryAdminEnter);
   document.getElementById('admWalletInput').addEventListener('input', updateAdminWalletInfo);
