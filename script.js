@@ -1,5 +1,5 @@
 /* =========================================================
-   HAPLEV — ядро v18 (Chipmunk по реальной цене, Поймай пик/дно)
+   HAPLEV — ядро v19 (Chipmunk по реальной цене, Поймай пик/дно)
    ========================================================= */
 
 const SUPABASE_URL = 'https://pgprtjkcxqdhxcnnspcy.supabase.co';
@@ -33,7 +33,7 @@ const FEE = 0.05;
 const TRANSFER_FEE = 0.01;
 
 /* ---------- Локальное состояние ---------- */
-const LOCAL_KEY = 'haplev_local_v18';
+const LOCAL_KEY = 'haplev_local_v19';
 const GAMES_KEY = 'haplev_games_v1';
 
 function defaultLocal() {
@@ -1091,7 +1091,6 @@ function startChipGame(choice) {
   document.getElementById('chipDownBtn').disabled = true;
 
   chipTimer = setTimeout(async () => {
-    // Подтянуть свежую цену из БД
     let endPrice = local.prices[chipAsset];
     try {
       const { data } = await sb.from('market_prices').select('price').eq('asset', chipAsset).maybeSingle();
@@ -1123,11 +1122,16 @@ let rocketRunning = false;
 let rocketAnim = null;
 let rocketPhase = 0;
 let rocketHistory = [];
-let rocketAction = null;
 
 function rocketPriceAt(phase) {
-  // Волна цены: комбинация двух синусов для «живого» графика
   return Math.sin(phase) * 0.65 + Math.sin(phase * 2.3) * 0.35;
+}
+
+function rocketSetButtons(disabled) {
+  const b = document.getElementById('rocketBuyBtn');
+  const s = document.getElementById('rocketSellBtn');
+  if (b) b.disabled = disabled;
+  if (s) s.disabled = disabled;
 }
 
 function startRocketGame() {
@@ -1143,9 +1147,8 @@ function startRocketGame() {
   rocketRunning = true;
   rocketPhase = 0;
   rocketHistory = [];
-  rocketAction = null;
-  document.getElementById('rocketActionBtn').disabled = false;
-  document.getElementById('rocketStatus').textContent = 'Купить на дне, продать на пике';
+  rocketSetButtons(false);
+  document.getElementById('rocketStatus').textContent = 'Ловите дно для «Купить» и пик для «Продать»';
 
   const draw = () => {
     if (!rocketRunning) return;
@@ -1156,7 +1159,6 @@ function startRocketGame() {
 
     ctx.clearRect(0, 0, W, H);
 
-    // сетка
     ctx.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue('--border').trim() || '#222b37';
     ctx.globalAlpha = 0.4;
     ctx.lineWidth = 1;
@@ -1169,7 +1171,6 @@ function startRocketGame() {
     }
     ctx.globalAlpha = 1;
 
-    // линия цены
     ctx.beginPath();
     rocketHistory.forEach((v, i) => {
       const x = (i / 160) * W;
@@ -1180,7 +1181,6 @@ function startRocketGame() {
     ctx.lineWidth = 2;
     ctx.stroke();
 
-    // точка на конце
     const lastV = rocketHistory[rocketHistory.length - 1];
     const lx = (rocketHistory.length / 160) * W;
     const ly = H / 2 - lastV * (H / 2 - 20);
@@ -1197,11 +1197,10 @@ function startRocketGame() {
 function rocketPress(kind) {
   if (!rocketRunning) return;
   const val = rocketPriceAt(rocketPhase);
-  // val в диапазоне примерно [-1, 1]
+
   let points = 0;
   if (kind === 'buy') {
-    // чем ближе к минимуму (-1), тем больше очков
-    const dist = Math.abs(val + 1) / 2; // 0 — идеально на дне, 1 — на пике
+    const dist = Math.abs(val + 1) / 2;
     points = dist < 0.12 ? 5 : dist < 0.3 ? 3 : dist < 0.5 ? 1 : 0;
   } else {
     const dist = Math.abs(1 - val) / 2;
@@ -1210,7 +1209,7 @@ function rocketPress(kind) {
 
   rocketRunning = false;
   cancelAnimationFrame(rocketAnim);
-  document.getElementById('rocketActionBtn').disabled = true;
+  rocketSetButtons(true);
   games.rocketScore += points;
   saveGames();
   document.getElementById('rocketScore').textContent = games.rocketScore;
@@ -1353,7 +1352,6 @@ async function init() {
       document.getElementById('gameChipmunk').style.display = mode === 'chipmunk' ? '' : 'none';
       document.getElementById('gameRocket').style.display = mode === 'rocket' ? '' : 'none';
       if (mode === 'rocket' && !rocketRunning) {
-        // сбросить канвас
         const canvas = document.getElementById('rocketCanvas');
         const ctx = canvas.getContext('2d');
         ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -1367,12 +1365,8 @@ async function init() {
   document.getElementById('chipUpBtn').addEventListener('click', () => startChipGame('up'));
   document.getElementById('chipDownBtn').addEventListener('click', () => startChipGame('down'));
   document.getElementById('rocketStartBtn').addEventListener('click', () => { if (!rocketRunning) startRocketGame(); });
-  document.getElementById('rocketActionBtn').addEventListener('click', () => {
-    // определить, какая кнопка нажата: используем data-атрибут? Проще — купить, если нажали на «Купить», продать, если на «Продать».
-    // В index.html кнопка одна — «Купить / Продать». Поэтому делаем toggle по текущему положению: если цена ближе к низу — купить, если к верху — продать.
-    const val = rocketPriceAt(rocketPhase);
-    if (val < 0) rocketPress('buy'); else rocketPress('sell');
-  });
+  document.getElementById('rocketBuyBtn').addEventListener('click', () => rocketPress('buy'));
+  document.getElementById('rocketSellBtn').addEventListener('click', () => rocketPress('sell'));
 
   document.getElementById('adminEnterBtn').addEventListener('click', tryAdminEnter);
   document.getElementById('admWalletInput').addEventListener('input', updateAdminWalletInfo);
