@@ -1,5 +1,5 @@
 /* =========================================================
-   HAPLEV — ядро v16 (без Telegram-бонуса, Twads 0.0061)
+   HAPLEV — ядро v17 (режимы: Chipmunk — угадай цену, Поймай тренд)
    ========================================================= */
 
 const SUPABASE_URL = 'https://pgprtjkcxqdhxcnnspcy.supabase.co';
@@ -33,7 +33,9 @@ const FEE = 0.05;
 const TRANSFER_FEE = 0.01;
 
 /* ---------- Локальное состояние ---------- */
-const LOCAL_KEY = 'haplev_local_v16';
+const LOCAL_KEY = 'haplev_local_v17';
+const GAMES_KEY = 'haplev_games_v1';
+
 function defaultLocal() {
   return {
     theme: 'dark',
@@ -56,6 +58,22 @@ function loadLocal() {
 }
 function saveLocal() {
   try { localStorage.setItem(LOCAL_KEY, JSON.stringify(local)); } catch (e) {}
+}
+
+/* ---------- Игровое состояние ---------- */
+function defaultGames() {
+  return { chipScore: 0, chipStreak: 0, rocketScore: 0 };
+}
+let games = loadGames();
+function loadGames() {
+  try {
+    const raw = localStorage.getItem(GAMES_KEY);
+    if (raw) return Object.assign(defaultGames(), JSON.parse(raw));
+  } catch (e) {}
+  return defaultGames();
+}
+function saveGames() {
+  try { localStorage.setItem(GAMES_KEY, JSON.stringify(games)); } catch (e) {}
 }
 
 let wallet = null;
@@ -803,7 +821,6 @@ function renderSettings() {
   document.querySelectorAll('#currencySeg button').forEach(b => b.classList.toggle('active', b.dataset.cur === local.currency));
   document.querySelectorAll('#themeSeg button').forEach(b => b.classList.toggle('active', b.dataset.theme === local.theme));
   document.getElementById('adminEnterBtn').textContent = isAdminUnlocked() ? 'Открыть панель' : 'Войти в панель';
-
   const hasPinNow = wallet && getPin(wallet.wallet_id);
   document.getElementById('setPinBtn').textContent = hasPinNow ? 'Изменить PIN' : 'Установить PIN';
 }
@@ -1050,6 +1067,111 @@ function setAdmAsset(id) {
   document.querySelectorAll('#admAssetSeg button').forEach(b => b.classList.toggle('active', b.dataset.asset === id));
 }
 
+/* ---------- Игры: Chipmunk ---------- */
+let chipAsset = 'hapls';
+let chipTimer = null;
+let chipStartPrice = null;
+let chipChoice = null;
+
+function setChipAsset(id) {
+  chipAsset = id;
+  document.querySelectorAll('#chipAssetSeg button').forEach(b => b.classList.toggle('active', b.dataset.gasset === id));
+}
+
+function updateChipScore() {
+  document.getElementById('chipScore').textContent = games.chipScore;
+  document.getElementById('chipStreak').textContent = games.chipStreak;
+}
+
+function startChipGame(choice) {
+  if (chipTimer) return;
+  chipChoice = choice;
+  chipStartPrice = local.prices[chipAsset] || ASSETS.find(a => a.id === chipAsset).startPrice;
+  document.getElementById('chipStatus').textContent = 'Прогноз: ' + (choice === 'up' ? 'Вверх' : 'Вниз') + ' · Ждите результат...';
+  document.getElementById('chipUpBtn').disabled = true;
+  document.getElementById('chipDownBtn').disabled = true;
+
+  chipTimer = setTimeout(() => {
+    const endPrice = local.prices[chipAsset] || chipStartPrice;
+    const wentUp = endPrice > chipStartPrice;
+    const correct = (chipChoice === 'up' && wentUp) || (chipChoice === 'down' && !wentUp);
+    if (correct) {
+      games.chipScore += 1;
+      games.chipStreak += 1;
+      document.getElementById('chipStatus').textContent = 'Верно! Цена пошла ' + (wentUp ? 'вверх' : 'вниз');
+    } else {
+      games.chipStreak = 0;
+      document.getElementById('chipStatus').textContent = 'Не угадали. Цена пошла ' + (wentUp ? 'вверх' : 'вниз');
+    }
+    saveGames();
+    updateChipScore();
+    document.getElementById('chipUpBtn').disabled = false;
+    document.getElementById('chipDownBtn').disabled = false;
+    chipTimer = null;
+    chipChoice = null;
+  }, 10000);
+}
+
+/* ---------- Игры: Поймай тренд ---------- */
+let rocketRunning = false;
+let rocketAnim = null;
+let rocketPos = 0;
+let rocketDir = 1;
+let rocketPhase = 0;
+
+function startRocketGame() {
+  const canvas = document.getElementById('rocketCanvas');
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width = canvas.clientWidth * (window.devicePixelRatio || 1);
+  const H = canvas.height = canvas.clientHeight * (window.devicePixelRatio || 1);
+  ctx.scale(window.devicePixelRatio || 1, window.devicePixelRatio || 1);
+  rocketRunning = true;
+  rocketPos = 0;
+  rocketPhase = 0;
+  document.getElementById('rocketActionBtn').disabled = false;
+  document.getElementById('rocketStatus').textContent = 'Нажмите в нужный момент';
+
+  const cw = canvas.width / (window.devicePixelRatio || 1);
+  const ch = canvas.height / (window.devicePixelRatio || 1);
+
+  const step = () => {
+    if (!rocketRunning) return;
+    rocketPhase += 0.03;
+    const cx = 20 + (Math.sin(rocketPhase) * 0.5 + 0.5) * (cw - 40);
+    const cy = ch / 2 + Math.sin(rocketPhase * 2) * ch * 0.25;
+
+    ctx.clearRect(0, 0, cw, ch);
+    ctx.beginPath();
+    ctx.arc(cx, cy, 8, 0, Math.PI * 2);
+    ctx.fillStyle = '#4f8cff';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx - 6, cy - 10);
+    ctx.lineTo(cx + 6, cy - 10);
+    ctx.closePath();
+    ctx.fillStyle = '#e5484d';
+    ctx.fill();
+
+    rocketAnim = requestAnimationFrame(step);
+  };
+  step();
+}
+
+function rocketAction() {
+  if (!rocketRunning) return;
+  rocketRunning = false;
+  cancelAnimationFrame(rocketAnim);
+  const canvas = document.getElementById('rocketCanvas');
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  games.rocketScore += Math.floor(Math.random() * 5 + 1);
+  saveGames();
+  document.getElementById('rocketScore').textContent = games.rocketScore;
+  document.getElementById('rocketStatus').textContent = 'Поймано! Очки начислены';
+  document.getElementById('rocketActionBtn').disabled = true;
+}
+
 /* ---------- Навигация ---------- */
 function showScreen(name) {
   if (name === 'admin' && !isAdminUnlocked()) return;
@@ -1061,6 +1183,7 @@ function showScreen(name) {
   if (name === 'profile') renderProfile();
   if (name === 'settings') renderSettings();
   if (name === 'admin') { updateAdminWalletInfo(); renderAdminLog(); }
+  if (name === 'games') { updateChipScore(); }
 }
 
 /* ---------- Тема ---------- */
@@ -1100,6 +1223,8 @@ async function init() {
   if (isAdminUnlocked()) { local.adminUnlocked = true; saveLocal(); }
   await loadMarket();
   renderCatalog(); renderProfile(); renderSettings();
+  updateChipScore();
+  document.getElementById('rocketScore').textContent = games.rocketScore;
 
   document.getElementById('themeBtn').addEventListener('click', toggleTheme);
   document.getElementById('chartBack').addEventListener('click', () => showScreen('catalog'));
@@ -1171,9 +1296,27 @@ async function init() {
   });
 
   document.getElementById('transferBtn').addEventListener('click', doTransfer);
-
   document.getElementById('pinSubmit').addEventListener('click', submitPinModal);
   document.getElementById('pinCancel').addEventListener('click', closePinModal);
+
+  /* ---------- Игры ---------- */
+  document.querySelectorAll('#gameModeSeg button').forEach(b => {
+    b.addEventListener('click', () => {
+      document.querySelectorAll('#gameModeSeg button').forEach(x => x.classList.remove('active'));
+      b.classList.add('active');
+      const mode = b.dataset.gmode;
+      document.getElementById('gameChipmunk').style.display = mode === 'chipmunk' ? '' : 'none';
+      document.getElementById('gameRocket').style.display = mode === 'rocket' ? '' : 'none';
+    });
+  });
+
+  document.querySelectorAll('#chipAssetSeg button').forEach(b => {
+    b.addEventListener('click', () => setChipAsset(b.dataset.gasset));
+  });
+  document.getElementById('chipUpBtn').addEventListener('click', () => startChipGame('up'));
+  document.getElementById('chipDownBtn').addEventListener('click', () => startChipGame('down'));
+  document.getElementById('rocketStartBtn').addEventListener('click', () => { if (!rocketRunning) startRocketGame(); });
+  document.getElementById('rocketActionBtn').addEventListener('click', rocketAction);
 
   document.getElementById('adminEnterBtn').addEventListener('click', tryAdminEnter);
   document.getElementById('admWalletInput').addEventListener('input', updateAdminWalletInfo);
