@@ -82,7 +82,6 @@ body {
 .up { color: var(--green); }
 .down { color: var(--red); }
 
-/* Пульсация цены */
 @keyframes pulseUp {
   0% { color: var(--green); text-shadow: 0 0 0 rgba(31,191,107,0); }
   30% { text-shadow: 0 0 12px rgba(31,191,107,.7); }
@@ -165,9 +164,9 @@ body {
   font-size: 12px; color: var(--text-muted); margin-bottom: 10px;
   font-weight: 600; text-transform: uppercase; letter-spacing: 1px;
 }
-.seg { display: flex; gap: 6px; }
+.seg { display: flex; gap: 6px; flex-wrap: wrap; }
 .seg button {
-  flex: 1; background: var(--bg-elev); border: 1px solid var(--border); color: var(--text);
+  flex: 1; min-width: 70px; background: var(--bg-elev); border: 1px solid var(--border); color: var(--text);
   border-radius: 10px; padding: 9px; cursor: pointer; font-size: 13px;
   transition: background .18s ease, color .18s ease, border-color .18s ease, transform .1s ease;
 }
@@ -256,12 +255,10 @@ body {
 }
 .modal-input:focus { border-color: var(--accent); }
 
-/* ---------- Админ-панель ---------- */
 .adm-info { font-size: 12px; color: var(--text-muted); margin-top: 8px; min-height: 16px; }
 .adm-info b { color: var(--text); }
 #admAssetWrap.hidden { display: none; }
 
-/* ---------- Скелетоны загрузки ---------- */
 .skeleton {
   background: linear-gradient(90deg, var(--bg-elev) 25%, var(--border) 50%, var(--bg-elev) 75%);
   background-size: 200% 100%;
@@ -275,7 +272,6 @@ body {
 .skeleton-row { height: 62px; border-radius: 14px; }
 .skeleton-feed { height: 38px; border-radius: 10px; }
 
-/* ---------- Тост-уведомления ---------- */
 .toast-wrap {
   position: fixed; left: 0; right: 0; bottom: 82px; z-index: 200;
   display: flex; flex-direction: column; align-items: center; gap: 8px;
@@ -292,3 +288,18 @@ body {
 .toast.err { border-color: var(--red); }
 @keyframes toastIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
 @keyframes toastOut { to { opacity: 0; transform: translateY(10px); } }
+
+/* ---------- Игры ---------- */
+.game-panel { margin-top: 12px; }
+.game-buttons { display: flex; gap: 8px; margin-bottom: 10px; }
+.game-status {
+  font-size: 13px; color: var(--text-muted); text-align: center;
+  padding: 8px 0; min-height: 36px;
+}
+.game-score { font-size: 13px; color: var(--text-muted); text-align: center; }
+.game-score b { color: var(--text); }
+.rocket-canvas {
+  width: 100%; height: 220px; background: var(--bg-card);
+  border: 1px solid var(--border); border-radius: 14px; display: block;
+  margin-bottom: 10px;
+}
